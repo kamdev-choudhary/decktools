@@ -22,14 +22,14 @@ const resolveWebRoot = () =>
 
 export function resolveConfig(connectionArg: string | undefined, opts: CliOptions): AppConfig {
   return {
-    connectionString: connectionArg ?? process.env.DATABASE_URL ?? '',
+    connectionString: connectionArg ?? process.env.MYSQL_URL ?? process.env.DATABASE_URL ?? '',
     port: opts.port,
     host: opts.host,
     auth: resolveAuth({
       enabled: opts.auth,
       username: opts.user,
       password: opts.password,
-      passwordEnv: 'PGDECK_PASSWORD',
+      passwordEnv: 'MYSQLDECK_PASSWORD',
     }),
     readonly: opts.readonly,
     ssl: opts.ssl,
@@ -42,6 +42,6 @@ export function resolveConfig(connectionArg: string | undefined, opts: CliOption
 
 /** Hide the password in a connection string before printing it. */
 export function redact(connectionString: string): string {
-  if (!connectionString) return '(PG* environment defaults)';
+  if (!connectionString) return '(MYSQL_* environment defaults)';
   return redactCredentials(connectionString);
 }

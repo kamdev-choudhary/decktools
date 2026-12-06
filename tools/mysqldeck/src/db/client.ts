@@ -1,4 +1,5 @@
 import mysql from 'mysql2/promise';
+import type { Connection as CoreConnection } from 'mysql2';
 import type { FieldPacket, PoolOptions, ResultSetHeader } from 'mysql2/promise';
 import type { Cell } from '../shared/types.js';
 
@@ -155,3 +156,11 @@ export async function withTransaction<T>(pool: mysql.Pool, fn: (conn: mysql.Pool
     conn.release();
   }
 }
+
+/**
+ * The callback-style connection under a promise one: its query() returns a
+ * Query emitter with .stream(), for reading big results row by row. (mysql2's
+ * typings call it a promise Connection; at runtime it is the core one.)
+ */
+export const coreConnection = (conn: mysql.PoolConnection): CoreConnection =>
+  (conn as unknown as { connection: CoreConnection }).connection;

@@ -60,7 +60,7 @@ export async function listUsers(ctx: DbContext): Promise<UsersResponse> {
               max_user_connections AS max_conn, password_last_changed AS changed
        FROM mysql.user ORDER BY user, host`,
     );
-    edges = await queryObjects(
+    edges = await queryObjects<(typeof edges)[number]>(
       ctx.pool,
       'SELECT from_user, from_host, to_user, to_host FROM mysql.role_edges',
     ).catch(() => []);

@@ -11,9 +11,9 @@ export function printBanner(
   url: string,
   port: number,
 ): void {
-  const serverVersion = info.version.split(' ').slice(0, 2).join(' ');
+  const serverVersion = `${info.flavor} ${info.version.split('-')[0]}`;
   printDeckBanner({
-    name: 'pgdeck',
+    name: 'mysqldeck',
     version,
     server: config,
     url,

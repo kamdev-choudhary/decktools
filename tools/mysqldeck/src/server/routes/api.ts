@@ -6,10 +6,10 @@ import { EXPORT_META } from '../../shared/export.js';
 import type { Database, DatabaseManager } from '../../db/index.js';
 import { UserError } from '../../db/errors.js';
 import {
-  grantPresetBody,
+  databasePresetBody,
   grantsBody,
-  roleActionBody,
-  roleQuery,
+  userActionBody,
+  userQuery,
   alterBody,
   createDatabaseBody,
   objectActionBody,
@@ -116,11 +116,11 @@ function databaseRoutes() {
           const tables = q.tables.length
             ? q.tables
             : (await c.var.db.tables())
-                .filter((t) => t.kind === 'r' || t.kind === 'p')
+                .filter((t) => t.kind === 'r')
                 .map((t) => ({ schema: t.schema, table: t.name }));
           const ext = EXPORT_META[q.dataFormat].ext;
           for (const t of tables) {
-            zip.addReadStreamLazy(`data/${t.schema}.${t.table}.${ext}`, (cb) =>
+            zip.addReadStreamLazy(`data/${t.table}.${ext}`, (cb) =>
               cb(null, Readable.from(c.var.db.exportRows({ schema: t.schema, table: t.table, format: q.dataFormat }))),
             );
           }
@@ -160,7 +160,6 @@ function databaseRoutes() {
       return c.json(
         await c.var.db.restore(stream, {
           gzip: q.gzip,
-          custom: q.custom,
           singleTransaction: q.single,
           skipOwnership: q.skipOwnership,
         }),
@@ -208,23 +207,20 @@ function databaseRoutes() {
     })
     .get('/objects', async (c) => c.json(await c.var.db.objects()))
     .get('/object', async (c) => {
-      const { kind, oid } = parse(objectQuery, c.req.query());
-      return c.json(await c.var.db.object(kind, oid));
+      const { kind, name } = parse(objectQuery, c.req.query());
+      return c.json(await c.var.db.object(kind, name));
     })
-    .get('/extensions/available', async (c) => c.json(await c.var.db.availableExtensions()))
-    .post('/object-action', async (c) =>
-      c.json(await c.var.db.objectAction(parse(objectActionBody, await jsonBody(c.req)) as never)),
-    )
-    .get('/roles', async (c) => c.json(await c.var.db.roles()))
-    .get('/role', async (c) => c.json(await c.var.db.role(parse(roleQuery, c.req.query()).name)))
-    .post('/role-action', async (c) => c.json(await c.var.db.roleAction(parse(roleActionBody, await jsonBody(c.req)))))
+    .post('/object-action', async (c) => c.json(await c.var.db.objectAction(parse(objectActionBody, await jsonBody(c.req)))))
+    .get('/users', async (c) => c.json(await c.var.db.users()))
+    .get('/user', async (c) => c.json(await c.var.db.user(parse(userQuery, c.req.query()))))
+    .post('/user-action', async (c) => c.json(await c.var.db.userAction(parse(userActionBody, await jsonBody(c.req)))))
     .post('/grants', async (c) => {
-      const { role, changes } = parse(grantsBody, await jsonBody(c.req));
-      return c.json(await c.var.db.grants(role, changes));
+      const { account, changes } = parse(grantsBody, await jsonBody(c.req));
+      return c.json(await c.var.db.grants(account, changes));
     })
-    .post('/grant-preset', async (c) => {
-      const { role, schema, preset, future } = parse(grantPresetBody, await jsonBody(c.req));
-      return c.json(await c.var.db.grantPreset(role, schema, preset, future));
+    .post('/database-preset', async (c) => {
+      const { account, db, preset } = parse(databasePresetBody, await jsonBody(c.req));
+      return c.json(await c.var.db.databasePreset(account, db, preset));
     })
     .get('/graph', async (c) => c.json(await c.var.db.graph()))
     .get('/catalog', async (c) => c.json(await c.var.db.catalog()))
@@ -245,14 +241,12 @@ export function apiRoutes(manager: DatabaseManager) {
   return new Hono()
     .get('/databases', async (c) => c.json(await manager.list()))
     .post('/databases', async (c) => {
-      const { name, template, owner } = parse(createDatabaseBody, await jsonBody(c.req));
-      return c.json(await manager.createDb(name, { template, owner }));
+      const { name, charset, collation } = parse(createDatabaseBody, await jsonBody(c.req));
+      return c.json(await manager.createDb(name, { charset, collation }));
     })
     .post('/databases/action', async (c) => {
       const a = parse(databaseActionBody, await jsonBody(c.req));
-      return c.json(
-        a.action === 'drop' ? await manager.dropDb(a.name, a.force) : await manager.renameDb(a.name, a.newName),
-      );
+      return c.json(await manager.dropDb(a.name));
     })
     .route('/db/:database', perDb);
 }

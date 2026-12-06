@@ -44,8 +44,8 @@ export function createLiveHub({ manager, basePath, authorizeCookieHeader }: Live
           const msg = JSON.stringify(await sample());
           for (const c of clients) if (c.readyState === c.OPEN) c.send(msg);
         } catch (err) {
-          // The pool was closed (database renamed, copied or dropped); reopen on the next beat.
-          if (/after calling end/i.test((err as Error).message)) {
+          // The pool was closed (database dropped or pool evicted); reopen on the next beat.
+          if (/pool is closed/i.test((err as Error).message)) {
             sample = await manager
               .get(dbName)
               .then((db) => db.liveSampler())

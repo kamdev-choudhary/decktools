@@ -3,7 +3,7 @@ import { createGunzip } from 'node:zlib';
 import type { FieldPacket } from 'mysql2';
 import { createSerializer, type ExportFormat, type ImportFormat, type ImportResponse } from '../shared/export.js';
 import type { Cell, RowsRequest } from '../shared/types.js';
-import { binaryColumns, exec, toCells, type DbContext } from './client.js';
+import { binaryColumns, coreConnection, exec, toCells, type DbContext } from './client.js';
 import { UserError } from './errors.js';
 import { getTableMeta } from './introspect.js';
 import { buildQueryParts, READONLY_MESSAGE } from './rows.js';
@@ -29,7 +29,7 @@ export async function* exportRows(ctx: DbContext, req: ExportRequest, signal?: A
 
   const conn = await ctx.pool.getConnection();
   let finished = false;
-  const query = conn.connection.query({ sql, values, rowsAsArray: true });
+  const query = coreConnection(conn).query({ sql, values, rowsAsArray: true });
   let binary: boolean[] = [];
   query.on('fields', (f: FieldPacket[]) => (binary = binaryColumns(f)));
   const rows = query.stream({ highWaterMark: BATCH }) as Readable;

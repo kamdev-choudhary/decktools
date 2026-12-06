@@ -2,7 +2,7 @@ import type { Readable } from 'node:stream';
 import type { FieldPacket } from 'mysql2';
 import type mysql from 'mysql2/promise';
 import { sqlLiteral } from '../shared/export.js';
-import { binaryColumns, queryObjects, queryRaw, toCells, type DbContext } from './client.js';
+import { binaryColumns, coreConnection, queryObjects, queryRaw, toCells, type DbContext } from './client.js';
 import { UserError } from './errors.js';
 import { getColumns, serverFlavor } from './introspect.js';
 import { qualified, quoteIdent } from './sql.js';
@@ -86,7 +86,7 @@ async function* tableData(
 ): AsyncGenerator<string> {
   const list = columns.map((c) => quoteIdent(c.name)).join(', ');
   const head = `INSERT INTO ${quoteIdent(table)} (${list}) VALUES\n`;
-  const query = conn.connection.query({ sql: `SELECT ${list} FROM ${qualified(schema, table)}`, rowsAsArray: true });
+  const query = coreConnection(conn).query({ sql: `SELECT ${list} FROM ${qualified(schema, table)}`, rowsAsArray: true });
   let binary: boolean[] = [];
   query.on('fields', (f: FieldPacket[]) => (binary = binaryColumns(f)));
   const stream = query.stream({ highWaterMark: ROWS_PER_INSERT }) as Readable;

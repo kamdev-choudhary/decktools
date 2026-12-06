@@ -10,29 +10,37 @@ import { printBanner } from './banner.js';
 import { redact, resolveConfig, type CliOptions } from './config.js';
 
 /** Deliberately uncommon so it doesn't collide with typical dev servers. */
-const DEFAULT_PORT = 47615;
+const DEFAULT_PORT = 47915;
 
 const EXAMPLES = `
 Examples:
-  $ npx pgdeck postgres://me:secret@localhost:5432/app
-  $ npx pgdeck "$DATABASE_URL" --readonly --port 8080
-  $ npx pgdeck postgres://... --host 0.0.0.0 --password hunter2 --base-path /db
+  $ npx mysqldeck mysql://root:secret@localhost:3306/app
+  $ npx mysqldeck "$DATABASE_URL" --readonly --port 8080
+  $ npx mysqldeck mysql://... --host 0.0.0.0 --password hunter2 --base-path /db
 
 Environment:
-  DATABASE_URL      connection string when none is given as an argument
-  PG*               PGHOST, PGUSER, PGDATABASE... used when neither is set
-  PGDECK_PASSWORD   login password (same as --password)
-  PORT              port for the web UI (same as --port)
+  MYSQL_URL           connection string when none is given as an argument
+  DATABASE_URL        used when MYSQL_URL isn't set
+  MYSQL_HOST, MYSQL_TCP_PORT, MYSQL_USER, MYSQL_PWD, MYSQL_DATABASE
+                      used for anything the connection string leaves out
+  MYSQLDECK_PASSWORD  login password for the web UI (same as --password)
+  PORT                port for the web UI (same as --port)
 `;
 
 async function run(connection: string | undefined, opts: CliOptions): Promise<void> {
   const config = resolveConfig(connection, opts);
-  const manager = new DatabaseManager({
-    connectionString: config.connectionString,
-    ssl: config.ssl,
-    readonly: config.readonly,
-    maxRows: config.maxRows,
-  });
+  let manager: DatabaseManager;
+  try {
+    manager = new DatabaseManager({
+      connectionString: config.connectionString,
+      ssl: config.ssl,
+      readonly: config.readonly,
+      maxRows: config.maxRows,
+    });
+  } catch (err) {
+    printFatal('Invalid connection string', (err as Error).message);
+    process.exit(1);
+  }
 
   let info;
   let databaseCount;
@@ -40,7 +48,10 @@ async function run(connection: string | undefined, opts: CliOptions): Promise<vo
     info = await (await manager.connect()).info();
     databaseCount = (await manager.list()).databases.length;
   } catch (err) {
-    printFatal(`Could not connect to ${redact(config.connectionString)}`, (err as Error).message);
+    printFatal(
+      `Could not connect to ${config.connectionString ? redact(config.connectionString) : manager.target}`,
+      (err as Error).message,
+    );
     await manager.closeAll();
     process.exit(1);
   }
@@ -75,17 +86,17 @@ async function run(connection: string | undefined, opts: CliOptions): Promise<vo
 const server = serverOptions({ defaultPort: DEFAULT_PORT });
 
 const program = new Command()
-  .name('pgdeck')
+  .name('mysqldeck')
   .description(pkg.description)
   .version(pkg.version, '-v, --version')
-  .argument('[connection-string]', 'postgres:// URL (default: $DATABASE_URL, then PG* variables)')
+  .argument('[connection-string]', 'mysql:// URL (default: $MYSQL_URL or $DATABASE_URL, then MYSQL_* variables)')
   .addOption(server.port)
   .addOption(server.host)
   .addOption(server.user)
   .addOption(server.password)
   .addOption(server.noAuth)
   .option('--readonly', 'open every session read-only and disable editing', false)
-  .option('--ssl', 'connect with SSL without verifying the certificate', false)
+  .option('--ssl', 'connect with TLS without verifying the certificate', false)
   .addOption(server.basePath)
   .addOption(new Option('--max-rows <n>', 'max rows returned per query').argParser(parsePositiveInt).default(2000))
   .addOption(server.open)

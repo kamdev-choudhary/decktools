@@ -1,10 +1,10 @@
 import { z } from 'zod';
-import { FILTER_OPS } from '../shared/types.js';
+import { FILTER_OPS, OBJECT_KINDS } from '../shared/types.js';
 import { EXPORT_FORMATS, IMPORT_FORMATS } from '../shared/export.js';
 import { UserError } from '../db/errors.js';
 import { FK_ACTIONS } from '../shared/create-table.js';
 import { INDEX_METHODS } from '../shared/alter.js';
-import type { RoleAction } from '../shared/roles.js';
+import type { UserAction } from '../shared/users.js';
 
 const ident = z.string().min(1).max(256);
 const cell = z.string().nullable();
@@ -46,6 +46,11 @@ const flag = z
   .default('0')
   .transform((v) => v === '1');
 
+const flagOn = z
+  .enum(['0', '1'])
+  .default('1')
+  .transform((v) => v === '1');
+
 /** GET /export: everything is in the query string so a plain download link works. */
 export const exportQuery = tableRef.extend({
   format: z.enum(EXPORT_FORMATS),
@@ -70,17 +75,14 @@ export const tableActionBody = z.object({
   schema: ident,
   table: ident,
   action: z.discriminatedUnion('action', [
-    z.object({
-      action: z.literal('truncate'),
-      cascade: z.boolean().default(false),
-      restartIdentity: z.boolean().default(false),
-    }),
-    z.object({ action: z.literal('drop'), cascade: z.boolean().default(false) }),
-    z.object({ action: z.literal('rename'), newName: ident }),
-    z.object({ action: z.literal('duplicate'), newName: ident, withData: z.boolean().default(false) }),
-    z.object({ action: z.literal('vacuum'), full: z.boolean().default(false) }),
+    z.object({ action: z.literal('truncate'), ignoreForeignKeys: z.boolean().default(false) }),
+    z.object({ action: z.literal('drop'), ignoreForeignKeys: z.boolean().default(false) }),
+    z.object({ action: z.literal('rename'), newName: z.string().min(1).max(64) }),
+    z.object({ action: z.literal('duplicate'), newName: z.string().min(1).max(64), withData: z.boolean().default(false) }),
+    z.object({ action: z.literal('optimize') }),
     z.object({ action: z.literal('analyze') }),
-    z.object({ action: z.literal('refresh') }),
+    z.object({ action: z.literal('check') }),
+    z.object({ action: z.literal('resetAutoIncrement'), value: z.number().int().min(1) }),
   ]),
 });
 
@@ -95,131 +97,109 @@ export const statementsQuery = z.object({
 
 export const signalBody = z.object({ pid: z.number().int().positive(), terminate: z.boolean().default(false) });
 
-export const objectQuery = z.object({
-  kind: z.enum(['function', 'trigger', 'sequence', 'extension']),
-  oid: z.coerce.number().int().positive(),
-});
+const objectName = z.string().min(1).max(64);
 
-const oid = z.number().int().positive();
+export const objectQuery = z.object({ kind: z.enum(OBJECT_KINDS), name: objectName });
+
 export const objectActionBody = z.union([
-  z.object({ kind: z.literal('function'), oid, action: z.literal('replace'), sql: z.string().min(1).max(1_000_000) }),
-  z.object({
-    kind: z.enum(['function', 'trigger', 'sequence', 'extension']),
-    oid,
-    action: z.literal('drop'),
-    cascade: z.boolean().default(false),
-  }),
-  z.object({ kind: z.literal('trigger'), oid, action: z.enum(['enable', 'disable']) }),
-  z.object({ kind: z.literal('sequence'), oid, action: z.literal('restart'), value: z.string().min(1).max(40) }),
-  z.object({ kind: z.literal('extension'), oid, action: z.literal('update') }),
-  z.object({ kind: z.literal('extension'), action: z.literal('create'), name: z.string().min(1).max(63) }),
+  z.object({ kind: z.enum(OBJECT_KINDS), name: objectName, action: z.literal('replace'), sql: z.string().min(1).max(1_000_000) }),
+  z.object({ kind: z.enum(OBJECT_KINDS), name: objectName, action: z.literal('drop') }),
+  z.object({ kind: z.literal('event'), name: objectName, action: z.enum(['enable', 'disable']) }),
 ]);
 
-/** POST /maintenance: ANALYZE / VACUUM many tables. */
+/** POST /maintenance: ANALYZE / OPTIMIZE / CHECK many tables. */
 export const maintenanceBody = z.object({
-  action: z.enum(['analyze', 'vacuum']),
+  action: z.enum(['analyze', 'optimize', 'check']),
   tables: z.array(tableRef).min(1).max(10_000),
+});
+
+const newColumn = z.object({
+  name: z.string().min(1).max(64),
+  type: z.string().min(1).max(4096),
+  nullable: z.boolean().default(true),
+  primaryKey: z.boolean().default(false),
+  unique: z.boolean().default(false),
+  identity: z.boolean().default(false),
+  default: z.string().max(10_000).default(''),
+  references: z
+    .object({
+      schema: ident,
+      table: ident,
+      column: ident,
+      onDelete: fkAction.default('NO ACTION'),
+      onUpdate: fkAction.default('NO ACTION'),
+    })
+    .nullable()
+    .default(null),
+  comment: z.string().max(1024).default(''),
 });
 
 /** POST /create-table */
 export const createTableBody = z.object({
   schema: ident,
-  name: z.string().min(1).max(63),
-  comment: z.string().max(10_000).default(''),
-  columns: z
-    .array(
-      z.object({
-        name: z.string().min(1).max(63),
-        type: z.string().min(1).max(128),
-        nullable: z.boolean().default(true),
-        primaryKey: z.boolean().default(false),
-        unique: z.boolean().default(false),
-        identity: z.boolean().default(false),
-        default: z.string().max(10_000).default(''),
-        references: z
-          .object({
-            schema: ident,
-            table: ident,
-            column: ident,
-            onDelete: fkAction.default('NO ACTION'),
-            onUpdate: fkAction.default('NO ACTION'),
-          })
-          .nullable()
-          .default(null),
-        comment: z.string().max(10_000).default(''),
-      }),
-    )
-    .min(1)
-    .max(1600),
+  name: z.string().min(1).max(64),
+  comment: z.string().max(2048).default(''),
+  engine: z.string().max(64).default('InnoDB'),
+  collation: z.string().max(64).default(''),
+  columns: z.array(newColumn).min(1).max(4096),
 });
 
 /** POST /alter: one Structure-tab change. */
 export const alterBody = tableRef.extend({
   change: z.discriminatedUnion('action', [
-    z.object({ action: z.literal('addColumn'), column: createTableBody.shape.columns.element }),
+    z.object({ action: z.literal('addColumn'), column: newColumn }),
     z.object({
       action: z.literal('alterColumn'),
       column: ident,
-      newName: z.string().max(63).optional(),
-      type: z.string().min(1).max(128).optional(),
-      using: z.string().max(10_000).optional(),
+      newName: z.string().max(64).optional(),
+      type: z.string().min(1).max(4096).optional(),
       nullable: z.boolean().optional(),
       default: z.string().max(10_000).nullable().optional(),
-      comment: z.string().max(10_000).nullable().optional(),
+      comment: z.string().max(1024).nullable().optional(),
     }),
-    z.object({ action: z.literal('dropColumn'), column: ident, cascade: z.boolean().default(false) }),
+    z.object({ action: z.literal('dropColumn'), column: ident }),
     z.object({
       action: z.literal('createIndex'),
-      name: z.string().max(63).default(''),
+      name: z.string().max(64).default(''),
       columns: z
-        .array(z.object({ name: ident, desc: z.boolean().default(false) }))
+        .array(
+          z.object({ name: ident, desc: z.boolean().default(false), length: z.number().int().min(1).max(3072).nullable().optional() }),
+        )
         .min(1)
-        .max(32),
+        .max(16),
       unique: z.boolean().default(false),
       method: z.enum(INDEX_METHODS).default('btree'),
-      concurrently: z.boolean().default(false),
-      where: z.string().max(10_000).default(''),
+      online: z.boolean().default(false),
     }),
-    z.object({
-      action: z.literal('dropIndex'),
-      name: ident,
-      concurrently: z.boolean().default(false),
-      cascade: z.boolean().default(false),
-    }),
-    z.object({ action: z.literal('dropConstraint'), name: ident, cascade: z.boolean().default(false) }),
+    z.object({ action: z.literal('dropIndex'), name: ident }),
+    z.object({ action: z.literal('dropConstraint'), name: ident, type: z.enum(['p', 'u', 'f', 'c']) }),
   ]),
 });
 
-const dbName = z.string().min(1).max(63);
+const dbName = z.string().min(1).max(64);
 
 /** POST /databases */
-export const createDatabaseBody = z.object({ name: dbName, template: dbName.optional(), owner: ident.optional() });
+export const createDatabaseBody = z.object({
+  name: dbName,
+  charset: z.string().max(64).optional(),
+  collation: z.string().max(64).optional(),
+});
 
 /** POST /databases/action */
-export const databaseActionBody = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('rename'), name: dbName, newName: dbName }),
-  z.object({ action: z.literal('drop'), name: dbName, force: z.boolean().default(false) }),
-]);
+export const databaseActionBody = z.object({ action: z.literal('drop'), name: dbName });
 
 /** POST /restore: run an uploaded dump. */
 export const restoreQuery = z.object({
   gzip: flag,
-  custom: flag,
-  single: z
-    .enum(['0', '1'])
-    .default('1')
-    .transform((v) => v === '1'),
-  skipOwnership: z
-    .enum(['0', '1'])
-    .default('1')
-    .transform((v) => v === '1'),
+  single: flag,
+  skipOwnership: flagOn,
 });
 
 /** POST /import: options in the query string, the raw file is the body. */
 export const importQuery = tableRef.extend({
   format: z.enum(IMPORT_FORMATS),
-  columns: jsonParam(z.array(ident).min(1).max(1600), '[]'),
-  keys: jsonParam(z.array(z.string().max(1024)).max(1600), '[]'),
+  columns: jsonParam(z.array(ident).min(1).max(4096), '[]'),
+  keys: jsonParam(z.array(z.string().max(1024)).max(4096), '[]'),
   header: flag,
   delimiter: z.string().min(1).max(1).default(','),
   gzip: flag,
@@ -234,72 +214,50 @@ export const deleteBody = tableRef.extend({ keys: z.array(cellRecord).min(1).max
 
 export const queryBody = z.object({ sql: z.string().min(1).max(5_000_000) });
 
-/* Roles */
+/* Users */
 
-const roleName = z.string().min(1).max(63);
-const roleAttributes = {
-  login: z.boolean(),
-  superuser: z.boolean(),
-  createdb: z.boolean(),
-  createrole: z.boolean(),
-  replication: z.boolean(),
-  bypassrls: z.boolean(),
-  inherit: z.boolean(),
-  connLimit: z.number().int().min(-1).max(1_000_000),
-  validUntil: z.string().max(64).nullable(),
-};
+const userName = z.string().min(1).max(32);
+const hostName = z.string().min(1).max(255);
+const account = z.object({ user: userName, host: hostName });
 
-export const roleQuery = z.object({ name: roleName });
+export const userQuery = account;
 
-/** POST /role-action */
-export const roleActionBody: z.ZodType<RoleAction> = z.discriminatedUnion('action', [
+/** POST /user-action */
+export const userActionBody: z.ZodType<UserAction> = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('create'),
-    name: roleName,
+    user: userName,
+    host: hostName,
     password: z.string().max(1024).default(''),
-    memberOf: z.array(roleName).max(100).default([]),
-    comment: z.string().max(10_000).default(''),
-    ...roleAttributes,
+    plugin: z.string().max(64).default(''),
+    role: z.boolean().default(false),
+    roles: z.array(account).max(100).default([]),
   }),
   z.object({
     action: z.literal('update'),
-    name: roleName,
-    newName: roleName.optional(),
-    attributes: z.object(roleAttributes).partial().optional(),
-    password: z.string().max(1024).nullable().optional(),
-    comment: z.string().max(10_000).optional(),
+    user: userName,
+    host: hostName,
+    newUser: userName.optional(),
+    newHost: hostName.optional(),
+    password: z.string().max(1024).optional(),
+    locked: z.boolean().optional(),
+    expirePassword: z.boolean().optional(),
+    maxUserConnections: z.number().int().min(0).max(4_294_967_295).optional(),
   }),
-  z.object({
-    action: z.literal('membership'),
-    role: roleName,
-    group: roleName,
-    grant: z.boolean(),
-    admin: z.boolean().optional(),
-  }),
-  z.object({
-    action: z.literal('drop'),
-    name: roleName,
-    reassignTo: roleName.optional(),
-    dropOwned: z.boolean().default(false),
-  }),
-  z.object({
-    action: z.literal('revokeDefault'),
-    role: roleName,
-    forRole: roleName,
-    schema: ident.nullable(),
-    type: z.enum(['r', 'S', 'f', 'T', 'n']),
-  }),
-]) as z.ZodType<RoleAction>;
+  z.object({ action: z.literal('drop'), user: userName, host: hostName }),
+  z.object({ action: z.literal('membership'), user: userName, host: hostName, role: account, grant: z.boolean() }),
+]) as z.ZodType<UserAction>;
 
 /** POST /grants */
 export const grantsBody = z.object({
-  role: roleName,
+  account,
   changes: z
     .array(
       z.object({
-        kind: z.enum(['database', 'schema', 'table', 'sequence', 'function']),
-        oid: z.number().int().positive(),
-        privilege: z.string().regex(/^[A-Z]+$/),
+        level: z.enum(['global', 'database', 'table']),
+        db: ident.optional(),
+        table: ident.optional(),
+        privilege: z.string().regex(/^[A-Z][A-Z_ ]*$/),
         grant: z.boolean(),
       }),
     )
@@ -307,12 +265,11 @@ export const grantsBody = z.object({
     .max(20_000),
 });
 
-/** POST /grant-preset */
-export const grantPresetBody = z.object({
-  role: roleName,
-  schema: ident,
-  preset: z.enum(['read', 'write', 'none']),
-  future: z.boolean().default(false),
+/** POST /database-preset */
+export const databasePresetBody = z.object({
+  account,
+  db: dbName,
+  preset: z.enum(['read', 'write', 'all', 'none']),
 });
 
 /** Validate input, turning schema failures into a 400 the UI can display. */

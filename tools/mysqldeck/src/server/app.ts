@@ -7,8 +7,8 @@ import { apiRoutes } from './routes/api.js';
 export type { AuthConfig } from '@deck/config';
 
 /** Session cookie, CSRF header: part of the contract with existing browsers and the UI. */
-export const SESSION_COOKIE = 'pgdeck_session';
-export const CSRF_HEADER = 'x-pgdeck';
+export const SESSION_COOKIE = 'mysqldeck_session';
+export const CSRF_HEADER = 'x-mysqldeck';
 
 export interface AppOptions {
   manager: DatabaseManager;
@@ -24,7 +24,7 @@ const isExport = (method: string, path: string) => method === 'GET' && /^\/api\/
 
 export function createApp({ manager, auth, basePath, webRoot }: AppOptions) {
   return createDeckApp({
-    name: 'pgdeck',
+    name: 'mysqldeck',
     auth,
     basePath,
     webRoot,

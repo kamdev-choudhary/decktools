@@ -246,6 +246,7 @@ export async function runObjectAction(
     return { ok: true, message: `${a.action === 'enable' ? 'Enabled' : 'Disabled'} event ${a.name}` };
   }
 
+  if (a.action !== 'replace') throw new UserError('Unknown action');
   // replace: MySQL has no CREATE OR REPLACE for these, so drop and recreate, putting the old one back on failure.
   const sql = singleStatement(a.sql);
   const head = stripLeadingComments(sql);
