@@ -21,9 +21,6 @@ const CONSTRAINT_TYPE: Record<string, string> = {
   u: 'unique',
   f: 'foreign key',
   c: 'check',
-  x: 'exclusion',
-  t: 'trigger',
-  n: 'not null',
 };
 
 interface RelationItem {
@@ -119,9 +116,7 @@ export function StructureTab({ db, meta }: { db: string; meta: TableMeta }) {
   const canEdit = isTable && !(info.data?.readonly ?? true);
   const [dialog, setDialog] = useState<Dialog>(null);
   const pk = new Set(meta.primaryKey);
-  const constraintNames = new Set(
-    meta.constraints.filter((c) => c.type === 'p' || c.type === 'u' || c.type === 'x').map((c) => c.name),
-  );
+  const constraintNames = new Set(meta.constraints.filter((c) => c.type === 'p' || c.type === 'u').map((c) => c.name));
   const copy = (text: string, what: string) =>
     void navigator.clipboard.writeText(text).then(() => toast.success(`Copied ${what}`));
 
@@ -161,14 +156,31 @@ export function StructureTab({ db, meta }: { db: string; meta: TableMeta }) {
                     {c.name}
                   </span>
                 </td>
-                <td className={cn(td, 'font-mono text-muted-foreground')}>{c.type}</td>
+                <td className={cn(td, 'font-mono text-muted-foreground')}>
+                  {c.type}
+                  {c.collation && (
+                    <span className="block text-[11px] opacity-70" title={`Character set ${c.charset ?? ''}`}>
+                      {c.collation}
+                    </span>
+                  )}
+                </td>
                 <td className={td}>{c.nullable ? 'yes' : <span className="font-medium">no</span>}</td>
                 <td className={cn(td, 'max-w-60 font-mono break-all')}>{c.default ?? <Null />}</td>
                 <td className={td}>
                   <div className="flex flex-wrap gap-1">
                     {pk.has(c.name) && <Badge variant="secondary">primary key</Badge>}
-                    {c.identity && <Badge variant="secondary">identity</Badge>}
-                    {c.generated && <Badge variant="secondary">generated</Badge>}
+                    {c.identity && <Badge variant="secondary">auto_increment</Badge>}
+                    {c.generated && (
+                      <Badge variant="secondary" title={c.generation ?? undefined}>
+                        {/stored/i.test(c.extra) ? 'stored generated' : 'virtual generated'}
+                      </Badge>
+                    )}
+                    {/on update/i.test(c.extra) && (
+                      <Badge variant="outline" className="font-mono text-[10px]">
+                        {c.extra.match(/on update \S+/i)![0]}
+                      </Badge>
+                    )}
+                    {/invisible/i.test(c.extra) && <Badge variant="outline">invisible</Badge>}
                     {meta.foreignKeys.some((f) => f.columns.includes(c.name)) && (
                       <Badge variant="outline">foreign key</Badge>
                     )}
@@ -234,6 +246,8 @@ export function StructureTab({ db, meta }: { db: string; meta: TableMeta }) {
                         <Badge variant="secondary">primary</Badge>
                       ) : ix.unique ? (
                         <Badge variant="secondary">unique</Badge>
+                      ) : /^(fulltext|spatial)$/i.test(ix.method) ? (
+                        <Badge variant="secondary">{ix.method.toLowerCase()}</Badge>
                       ) : (
                         <span className="text-muted-foreground">index</span>
                       )}
