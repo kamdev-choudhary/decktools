@@ -29,11 +29,13 @@
     "site:build": "pnpm --filter deck-site build",
     "changeset": "changeset",
     "version-packages": "changeset version && pnpm install --lockfile-only",
-    "release": "pnpm build && changeset publish"
+    "release": "pnpm build && changeset publish",
+    "dev:mysqldeck": "pnpm --filter mysqldeck dev"
   },
   "devDependencies": {
     "@changesets/changelog-github": "^1.0.1",
     "@changesets/cli": "^3.0.3",
+    "mysqldeck": "workspace:*",
     "oxlint": "catalog:",
     "pgdeck": "workspace:*",
     "prettier": "^3.10.1",
