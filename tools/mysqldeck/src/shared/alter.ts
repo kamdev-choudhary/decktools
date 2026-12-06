@@ -1,18 +1,20 @@
 /**
- * ALTER TABLE / CREATE INDEX statements for the Structure tab. Shared so the UI
- * previews exactly what the server runs.
+ * ALTER TABLE statements for the Structure tab. Shared so the UI previews
+ * exactly what the server runs.
  */
+import type { Column } from './types.js';
 import {
   columnDefinition,
   foreignKeyClause,
   isValidType,
+  needsPrefixLength,
   quoteIdent,
   quoteLiteral,
   validateColumn,
   type NewColumn,
 } from './create-table.js';
 
-export const INDEX_METHODS = ['btree', 'hash', 'gin', 'gist', 'brin', 'spgist'] as const;
+export const INDEX_METHODS = ['btree', 'hash', 'fulltext', 'spatial'] as const;
 export type IndexMethod = (typeof INDEX_METHODS)[number];
 
 export type AlterAction =
@@ -22,32 +24,26 @@ export type AlterAction =
       column: string;
       newName?: string;
       type?: string;
-      /** USING expression for the type change, e.g. `status::int`. */
-      using?: string;
       nullable?: boolean;
       /** A SQL expression; null drops the default. Omit to leave it. */
       default?: string | null;
       /** Null removes the comment. Omit to leave it. */
       comment?: string | null;
     }
-  | { action: 'dropColumn'; column: string; cascade: boolean }
+  | { action: 'dropColumn'; column: string }
   | {
       action: 'createIndex';
-      /** Empty lets Postgres pick a name. */
+      /** Empty lets MySQL pick a name. */
       name: string;
-      columns: { name: string; desc: boolean }[];
+      /** `length` indexes a prefix (needed for TEXT and BLOB). */
+      columns: { name: string; desc: boolean; length?: number | null }[];
       unique: boolean;
       method: IndexMethod;
-      concurrently: boolean;
-      /** Partial index predicate; empty for none. */
-      where: string;
+      /** ALGORITHM=INPLACE, LOCK=NONE: fail rather than block writes while building. */
+      online: boolean;
     }
-  | { action: 'dropIndex'; name: string; concurrently: boolean; cascade: boolean }
-  | { action: 'dropConstraint'; name: string; cascade: boolean };
-
-/** Statements that must run outside a transaction block. */
-export const runsOutsideTransaction = (a: AlterAction): boolean =>
-  (a.action === 'createIndex' || a.action === 'dropIndex') && a.concurrently;
+  | { action: 'dropIndex'; name: string }
+  | { action: 'dropConstraint'; name: string; /** p, u, f or c */ type: string };
 
 export function validateAlter(a: AlterAction): string[] {
   switch (a.action) {
@@ -56,15 +52,17 @@ export function validateAlter(a: AlterAction): string[] {
     case 'alterColumn': {
       const e: string[] = [];
       if (a.newName !== undefined && !a.newName.trim()) e.push('The column needs a name.');
-      if (a.newName && a.newName.length > 63) e.push('Names are limited to 63 characters.');
+      if (a.newName && a.newName.length > 64) e.push('Names are limited to 64 characters.');
       if (a.type !== undefined && !isValidType(a.type)) e.push(`"${a.type}" is not a valid type.`);
       return e;
     }
     case 'createIndex': {
       const e: string[] = [];
       if (!a.columns.length) e.push('Pick at least one column.');
-      if (a.name.length > 63) e.push('Names are limited to 63 characters.');
-      if (a.unique && a.method !== 'btree') e.push('Only btree indexes can be unique.');
+      if (a.name.length > 64) e.push('Names are limited to 64 characters.');
+      if (a.unique && (a.method === 'fulltext' || a.method === 'spatial'))
+        e.push(`${a.method === 'fulltext' ? 'Full-text' : 'Spatial'} indexes can't be unique.`);
+      if (a.method === 'spatial' && a.columns.length !== 1) e.push('A spatial index covers exactly one column.');
       return e;
     }
     default:
@@ -72,62 +70,88 @@ export function validateAlter(a: AlterAction): string[] {
   }
 }
 
-/** The statements for one change, in the order they must run. */
-export function alterSql(schema: string, table: string, a: AlterAction): string[] {
+/**
+ * The full column definition MODIFY / CHANGE COLUMN needs: MySQL replaces the
+ * whole definition, so everything not being changed is carried over from the
+ * current column (charset, collation, default, ON UPDATE, AUTO_INCREMENT,
+ * generated expression, visibility and comment).
+ */
+export function changedColumnDefinition(
+  current: Column,
+  change: Extract<AlterAction, { action: 'alterColumn' }>,
+): string {
+  const type = change.type?.trim() || current.type;
+  const typeChanged = change.type !== undefined && change.type.trim().toLowerCase() !== current.type.toLowerCase();
+  let def = type;
+  if (!typeChanged && current.collation && /char|text|enum|set/i.test(current.typeName))
+    def += ` CHARACTER SET ${current.charset} COLLATE ${current.collation}`;
+  if (current.generated && current.generation)
+    def += ` GENERATED ALWAYS AS (${current.generation}) ${/STORED/i.test(current.extra) ? 'STORED' : 'VIRTUAL'}`;
+  const nullable = change.nullable ?? current.nullable;
+  def += nullable ? ' NULL' : ' NOT NULL';
+  const dflt = change.default !== undefined ? change.default : current.default;
+  if (dflt?.trim() && !current.identity && !current.generated) def += ` DEFAULT ${dflt.trim()}`;
+  const onUpdate = /on update (current_timestamp(\(\d*\))?)/i.exec(current.extra);
+  if (onUpdate) def += ` ON UPDATE ${onUpdate[1]!.toUpperCase()}`;
+  if (current.identity) def += ' AUTO_INCREMENT';
+  if (/\bINVISIBLE\b/i.test(current.extra)) def += ' INVISIBLE';
+  const comment = change.comment !== undefined ? change.comment : current.comment;
+  if (comment?.trim()) def += ` COMMENT ${quoteLiteral(comment.trim())}`;
+  return def;
+}
+
+/**
+ * The statements for one change, in the order they must run. `columns` is
+ * the table's current columns (needed to rebuild a changed column's definition).
+ */
+export function alterSql(schema: string, table: string, a: AlterAction, columns: Column[] = []): string[] {
   const rel = `${quoteIdent(schema)}.${quoteIdent(table)}`;
   const alter = (clause: string) => `ALTER TABLE ${rel} ${clause};`;
 
   switch (a.action) {
     case 'addColumn': {
       const c = a.column;
-      const out = [alter(`ADD COLUMN ${columnDefinition(c, c.primaryKey)}`)];
-      if (c.references) out.push(alter(`ADD ${foreignKeyClause(c.name, c.references)}`));
-      if (c.comment.trim())
-        out.push(`COMMENT ON COLUMN ${rel}.${quoteIdent(c.name)} IS ${quoteLiteral(c.comment.trim())};`);
-      return out;
+      const clauses = [`ADD COLUMN ${columnDefinition(c, c.primaryKey)}`];
+      if (c.references) clauses.push(`ADD ${foreignKeyClause(c.name, c.references, schema)}`);
+      return [`ALTER TABLE ${rel}\n  ${clauses.join(',\n  ')};`];
     }
     case 'alterColumn': {
-      const col = quoteIdent(a.column);
-      const out: string[] = [];
-      const clauses: string[] = [];
-      if (a.type !== undefined) {
-        // An old default that can't be cast would block the type change: drop it first,
-        // change the type, then set the (new) default. Callers pass `default` along with `type`.
-        out.push(alter(`ALTER COLUMN ${col} DROP DEFAULT`));
-        out.push(
-          alter(`ALTER COLUMN ${col} TYPE ${a.type.trim()}${a.using?.trim() ? ` USING ${a.using.trim()}` : ''}`),
-        );
-        if (a.default?.trim()) clauses.push(`ALTER COLUMN ${col} SET DEFAULT ${a.default.trim()}`);
-      } else if (a.default !== undefined) {
-        clauses.push(
-          a.default === null || !a.default.trim()
-            ? `ALTER COLUMN ${col} DROP DEFAULT`
-            : `ALTER COLUMN ${col} SET DEFAULT ${a.default.trim()}`,
-        );
-      }
-      if (a.nullable !== undefined) clauses.push(`ALTER COLUMN ${col} ${a.nullable ? 'DROP' : 'SET'} NOT NULL`);
-      if (clauses.length) out.push(`ALTER TABLE ${rel}\n  ${clauses.join(',\n  ')};`);
-      if (a.comment !== undefined)
-        out.push(`COMMENT ON COLUMN ${rel}.${col} IS ${a.comment?.trim() ? quoteLiteral(a.comment.trim()) : 'NULL'};`);
-      // RENAME can't be combined with other subcommands; do it last.
-      if (a.newName !== undefined && a.newName !== a.column)
-        out.push(alter(`RENAME COLUMN ${col} TO ${quoteIdent(a.newName)}`));
-      return out;
+      const current = columns.find((c) => c.name === a.column);
+      if (!current) throw new Error(`Unknown column "${a.column}"`);
+      const newName = a.newName?.trim() || a.column;
+      return [alter(`CHANGE COLUMN ${quoteIdent(a.column)} ${quoteIdent(newName)} ${changedColumnDefinition(current, a)}`)];
     }
     case 'dropColumn':
-      return [alter(`DROP COLUMN ${quoteIdent(a.column)}${a.cascade ? ' CASCADE' : ''}`)];
+      return [alter(`DROP COLUMN ${quoteIdent(a.column)}`)];
     case 'createIndex': {
-      const cols = a.columns.map((c) => `${quoteIdent(c.name)}${c.desc ? ' DESC' : ''}`).join(', ');
+      const plain = a.method === 'btree' || a.method === 'hash';
+      const cols = a.columns
+        .map((c) => {
+          const col = columns.find((x) => x.name === c.name);
+          // TEXT/BLOB must be indexed on a prefix; default to 191 characters (fits any utf8mb4 key).
+          const length = c.length ?? (plain && col && needsPrefixLength(col.type) ? 191 : null);
+          return `${quoteIdent(c.name)}${length ? `(${Math.trunc(length)})` : ''}${c.desc && plain ? ' DESC' : ''}`;
+        })
+        .join(', ');
+      const kind = a.method === 'fulltext' ? 'FULLTEXT ' : a.method === 'spatial' ? 'SPATIAL ' : a.unique ? 'UNIQUE ' : '';
+      const using = a.method === 'hash' ? ' USING HASH' : '';
+      const name = a.name.trim() ? `${quoteIdent(a.name.trim())} ` : '';
       return [
-        `CREATE ${a.unique ? 'UNIQUE ' : ''}INDEX ${a.concurrently ? 'CONCURRENTLY ' : ''}${a.name.trim() ? `${quoteIdent(a.name.trim())} ` : ''}ON ${rel}` +
-          `${a.method !== 'btree' ? ` USING ${a.method}` : ''} (${cols})${a.where.trim() ? ` WHERE ${a.where.trim()}` : ''};`,
+        alter(`ADD ${kind}INDEX ${name}(${cols})${using}${a.online ? ', ALGORITHM=INPLACE, LOCK=NONE' : ''}`),
       ];
     }
     case 'dropIndex':
-      return [
-        `DROP INDEX ${a.concurrently ? 'CONCURRENTLY ' : ''}${quoteIdent(schema)}.${quoteIdent(a.name)}${a.cascade && !a.concurrently ? ' CASCADE' : ''};`,
-      ];
+      return [alter(a.name === 'PRIMARY' ? 'DROP PRIMARY KEY' : `DROP INDEX ${quoteIdent(a.name)}`)];
     case 'dropConstraint':
-      return [alter(`DROP CONSTRAINT ${quoteIdent(a.name)}${a.cascade ? ' CASCADE' : ''}`)];
+      switch (a.type) {
+        case 'p':
+          return [alter('DROP PRIMARY KEY')];
+        case 'f':
+          return [alter(`DROP FOREIGN KEY ${quoteIdent(a.name)}`)];
+        case 'u':
+          return [alter(`DROP INDEX ${quoteIdent(a.name)}`)];
+        default:
+          return [alter(`DROP CHECK ${quoteIdent(a.name)}`)];
+      }
   }
 }

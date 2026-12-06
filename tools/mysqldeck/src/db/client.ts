@@ -79,7 +79,10 @@ export function createPools(config: DbConfig): Pick<DbContext, 'pool' | 'scriptP
   const init = (pool: mysql.Pool) => {
     // Sessions start read-only (DML and DDL fail); the SQL editor adds a statement check on top.
     pool.pool.on('connection', (conn) => {
-      if (config.readonly) conn.query('SET SESSION TRANSACTION READ ONLY');
+      // Fresh table sizes and row counts (MySQL 8 caches them for a day); older servers lack it.
+      conn.query('SET SESSION information_schema_stats_expiry = 0', () => {});
+      // Never hand out a connection that failed to become read-only.
+      if (config.readonly) conn.query('SET SESSION TRANSACTION READ ONLY', (err) => err && conn.destroy());
     });
     return pool;
   };
