@@ -9,8 +9,9 @@ import {
   FileSpreadsheet,
   MoreHorizontal,
   Network,
+  ListRestart,
   PencilLine,
-  RefreshCw,
+  ShieldCheck,
   Sparkles,
   Trash2,
 } from 'lucide-react';
@@ -52,7 +53,7 @@ import { dbHref, diagramHref, navigate, parseRoute, tableHref } from '@/lib/rout
 import { cn } from '@deck/ui/lib/utils';
 import { errorMessage, Spinner } from './feedback';
 
-type Dialogs = 'rename' | 'duplicate' | 'truncate' | 'drop' | null;
+type Dialogs = 'rename' | 'duplicate' | 'truncate' | 'drop' | 'autoinc' | null;
 
 interface TableActionsMenuProps {
   db: string;
@@ -64,13 +65,7 @@ interface TableActionsMenuProps {
   className?: string;
 }
 
-const KIND_WORD: Record<RelKind, string> = {
-  r: 'table',
-  p: 'table',
-  f: 'foreign table',
-  v: 'view',
-  m: 'materialized view',
-};
+const KIND_WORD: Record<RelKind, string> = { r: 'table', v: 'view' };
 
 function downloadUrl(href: string) {
   const a = Object.assign(document.createElement('a'), { href });
@@ -85,7 +80,7 @@ export function TableActionsMenu({ db, schema, table, kind, variant = 'toolbar',
   const info = useInfo(db);
   const readonly = info.data?.readonly ?? false;
   const [dialog, setDialog] = useState<Dialogs>(null);
-  const isTable = kind === 'r' || kind === 'p';
+  const isTable = kind === 'r';
   const word = KIND_WORD[kind];
   const full = `${schema}.${table}`;
 
@@ -187,20 +182,28 @@ export function TableActionsMenu({ db, schema, table, kind, variant = 'toolbar',
             </>
           )}
 
-          {(isTable || kind === 'm') && (
+          {isTable && (
             <>
               <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => run.mutate({ action: 'analyze' })}>
-                <Activity /> Analyze
-                <span className="ml-auto text-[11px] text-muted-foreground">update stats</span>
+              {!readonly && (
+                <DropdownMenuItem onSelect={() => run.mutate({ action: 'analyze' })}>
+                  <Activity /> Analyze
+                  <span className="ml-auto text-[11px] text-muted-foreground">update stats</span>
+                </DropdownMenuItem>
+              )}
+              {!readonly && (
+                <DropdownMenuItem onSelect={() => run.mutate({ action: 'optimize' })}>
+                  <Sparkles /> Optimize
+                  <span className="ml-auto text-[11px] text-muted-foreground">reclaim space</span>
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem onSelect={() => run.mutate({ action: 'check' })}>
+                <ShieldCheck /> Check
+                <span className="ml-auto text-[11px] text-muted-foreground">look for errors</span>
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => run.mutate({ action: 'vacuum', full: false })}>
-                <Sparkles /> Vacuum
-                <span className="ml-auto text-[11px] text-muted-foreground">reclaim space</span>
-              </DropdownMenuItem>
-              {kind === 'm' && !readonly && (
-                <DropdownMenuItem onSelect={() => run.mutate({ action: 'refresh' })}>
-                  <RefreshCw /> Refresh view
+              {!readonly && (
+                <DropdownMenuItem onSelect={() => setDialog('autoinc')}>
+                  <ListRestart /> Set auto-increment…
                 </DropdownMenuItem>
               )}
             </>
@@ -237,7 +240,7 @@ export function TableActionsMenu({ db, schema, table, kind, variant = 'toolbar',
       {dialog === 'duplicate' && (
         <NameDialog
           title="Duplicate table"
-          description={`Copies columns, defaults, constraints and indexes of ${full}. Foreign keys aren't copied.`}
+          description={`Copies the columns, defaults, indexes and checks of ${full} (CREATE TABLE … LIKE). Foreign keys and triggers aren't copied.`}
           label="New table name"
           initial={`${table}_copy`}
           confirm="Duplicate"
@@ -262,7 +265,15 @@ export function TableActionsMenu({ db, schema, table, kind, variant = 'toolbar',
           word={word}
           pending={run.isPending}
           onClose={() => setDialog(null)}
-          onConfirm={(cascade) => run.mutate({ action: 'drop', cascade })}
+          onConfirm={(ignoreForeignKeys) => run.mutate({ action: 'drop', ignoreForeignKeys })}
+        />
+      )}
+      {dialog === 'autoinc' && (
+        <AutoIncrementDialog
+          table={full}
+          pending={run.isPending}
+          onClose={() => setDialog(null)}
+          onSubmit={(value) => run.mutate({ action: 'resetAutoIncrement', value })}
         />
       )}
     </>
@@ -292,7 +303,7 @@ function NameDialog({
 }) {
   const [name, setName] = useState(initial);
   const [withData, setWithData] = useState(true);
-  const valid = name.trim().length > 0 && name.trim().length <= 63 && (withDataOption || name.trim() !== initial);
+  const valid = name.trim().length > 0 && name.trim().length <= 64 && (withDataOption || name.trim() !== initial);
   return (
     <Dialog open onOpenChange={(o) => !o && !pending && onClose()}>
       <DialogContent className="sm:max-w-md">
@@ -347,53 +358,95 @@ function TruncateDialog({
   table: string;
   pending: boolean;
   onClose: () => void;
-  onConfirm: (o: { cascade: boolean; restartIdentity: boolean }) => void;
+  onConfirm: (o: { ignoreForeignKeys: boolean }) => void;
 }) {
-  const [cascade, setCascade] = useState(false);
-  const [restartIdentity, setRestartIdentity] = useState(true);
+  const [ignoreForeignKeys, setIgnore] = useState(false);
   return (
     <AlertDialog open onOpenChange={(o) => !o && !pending && onClose()}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Empty this table?</AlertDialogTitle>
           <AlertDialogDescription>
-            Every row in <span className="font-mono text-foreground">{table}</span> will be deleted. The table and its
-            structure stay. This can't be undone.
+            Every row in <span className="font-mono text-foreground">{table}</span> will be deleted and its
+            auto-increment counter starts over. The table and its structure stay. This can't be undone.
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <div className="space-y-2.5">
-          <label className="flex cursor-pointer items-start gap-2 text-sm">
-            <Checkbox
-              className="mt-0.5"
-              checked={restartIdentity}
-              onCheckedChange={(v) => setRestartIdentity(v === true)}
-            />
-            <span>
-              Restart identity
-              <span className="block text-xs text-muted-foreground">
-                Reset auto-increment sequences back to their start.
-              </span>
+        <label className="flex cursor-pointer items-start gap-2 text-sm">
+          <Checkbox className="mt-0.5" checked={ignoreForeignKeys} onCheckedChange={(v) => setIgnore(v === true)} />
+          <span>
+            Ignore foreign keys
+            <span className="block text-xs text-muted-foreground">
+              MySQL refuses to truncate a table other tables reference. This turns the check off for the statement; rows
+              pointing here are left dangling.
             </span>
-          </label>
-          <label className="flex cursor-pointer items-start gap-2 text-sm">
-            <Checkbox className="mt-0.5" checked={cascade} onCheckedChange={(v) => setCascade(v === true)} />
-            <span>
-              Cascade
-              <span className="block text-xs text-muted-foreground">
-                Also empty tables that reference this one with foreign keys.
-              </span>
-            </span>
-          </label>
-        </div>
+          </span>
+        </label>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
-          <Button variant="destructive" disabled={pending} onClick={() => onConfirm({ cascade, restartIdentity })}>
+          <Button variant="destructive" disabled={pending} onClick={() => onConfirm({ ignoreForeignKeys })}>
             {pending && <Spinner className="text-current" />}
             Truncate
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
+  );
+}
+
+function AutoIncrementDialog({
+  table,
+  pending,
+  onClose,
+  onSubmit,
+}: {
+  table: string;
+  pending: boolean;
+  onClose: () => void;
+  onSubmit: (value: number) => void;
+}) {
+  const [value, setValue] = useState('1');
+  const n = Number(value);
+  const valid = /^\d+$/.test(value) && n >= 1 && Number.isSafeInteger(n);
+  return (
+    <Dialog open onOpenChange={(o) => !o && !pending && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (valid) onSubmit(n);
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>Set auto-increment</DialogTitle>
+            <DialogDescription className="break-all">
+              The next row inserted into {table} without an id gets this value. InnoDB won't go below the highest id
+              already in the table, so 1 means “right after the current maximum”.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="autoinc">Next value</Label>
+            <Input
+              id="autoinc"
+              value={value}
+              onChange={(e) => setValue(e.target.value.replace(/\D/g, ''))}
+              autoFocus
+              inputMode="numeric"
+              className="font-mono"
+            />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose} disabled={pending}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={!valid || pending}>
+              {pending && <Spinner className="text-current" />}
+              Set
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -410,10 +463,10 @@ function DropDialog({
   word: string;
   pending: boolean;
   onClose: () => void;
-  onConfirm: (cascade: boolean) => void;
+  onConfirm: (ignoreForeignKeys: boolean) => void;
 }) {
   const [typed, setTyped] = useState('');
-  const [cascade, setCascade] = useState(false);
+  const [ignore, setIgnore] = useState(false);
   return (
     <AlertDialog open onOpenChange={(o) => !o && !pending && onClose()}>
       <AlertDialogContent>
@@ -439,19 +492,22 @@ function DropDialog({
               className="font-mono"
             />
           </div>
-          <label className="flex cursor-pointer items-start gap-2 text-sm">
-            <Checkbox className="mt-0.5" checked={cascade} onCheckedChange={(v) => setCascade(v === true)} />
-            <span>
-              Cascade
-              <span className="block text-xs text-muted-foreground">
-                Also drop views and foreign keys that depend on it.
+          {word === 'table' && (
+            <label className="flex cursor-pointer items-start gap-2 text-sm">
+              <Checkbox className="mt-0.5" checked={ignore} onCheckedChange={(v) => setIgnore(v === true)} />
+              <span>
+                Ignore foreign keys
+                <span className="block text-xs text-muted-foreground">
+                  Needed when other tables reference this one. Their foreign keys stay, pointing at a table that no
+                  longer exists. Views using it break either way.
+                </span>
               </span>
-            </span>
-          </label>
+            </label>
+          )}
         </div>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
-          <Button variant="destructive" disabled={typed !== name || pending} onClick={() => onConfirm(cascade)}>
+          <Button variant="destructive" disabled={typed !== name || pending} onClick={() => onConfirm(ignore)}>
             {pending && <Spinner className="text-current" />}
             Drop {word}
           </Button>

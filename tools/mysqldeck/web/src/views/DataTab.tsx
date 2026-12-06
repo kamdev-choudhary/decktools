@@ -35,13 +35,13 @@ interface DataTabProps {
   /** Equality filters to start with (from an FK link). Unknown columns are ignored. */
   initialEq: Record<string, string>;
   actionsSlot: HTMLElement | null;
-  /** pgdeck runs with --readonly (hides import). */
+  /** mysqldeck runs with --readonly (hides import). */
   readonly: boolean;
 }
 
 export function DataTab({ db, meta, initialEq, actionsSlot, readonly }: DataTabProps) {
   const [importing, setImporting] = useState(false);
-  const canImport = !readonly && (meta.kind === 'r' || meta.kind === 'p');
+  const canImport = !readonly && meta.kind === 'r';
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(100);
   const [sort, setSort] = useState<{ col: string; dir: SortDir } | null>(null);
@@ -83,9 +83,8 @@ export function DataTab({ db, meta, initialEq, actionsSlot, readonly }: DataTabP
     Object.fromEntries((data?.fields ?? []).map((f, j) => [f, data!.rows[i]![j] ?? null]));
 
   const keyOf = (i: number): RowKey => {
-    if (meta.keyMode === 'ctid') return { ctid: data!.ctids![i]! };
     const row = rowObject(i);
-    return Object.fromEntries(meta.primaryKey.map((col) => [col, row[col] ?? null]));
+    return Object.fromEntries(meta.keyColumns.map((col) => [col, row[col] ?? null]));
   };
 
   const onSort = (col: string) => {
@@ -202,7 +201,7 @@ export function DataTab({ db, meta, initialEq, actionsSlot, readonly }: DataTabP
         fields={data?.fields ?? meta.columns.map((c) => c.name)}
         rows={data?.rows ?? []}
         types={types}
-        primaryKey={meta.primaryKey}
+        primaryKey={meta.keyColumns}
         db={db}
         foreignKeys={fks}
         sort={sort}

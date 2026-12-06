@@ -32,10 +32,10 @@ export function Header({ db, route, session, info, onToggleSidebar }: HeaderProp
               ? 'ER diagram'
               : route.view === 'object'
                 ? `${route.kind[0]!.toUpperCase()}${route.kind.slice(1)}`
-                : route.view === 'roles'
-                  ? 'Roles'
-                  : route.view === 'role'
-                    ? route.name
+                : route.view === 'users'
+                  ? 'Users'
+                  : route.view === 'user'
+                    ? `${route.user}@${route.host}`
                     : null;
 
   return (
@@ -50,7 +50,7 @@ export function Header({ db, route, session, info, onToggleSidebar }: HeaderProp
       </Tooltip>
       <a href={dbHref(db)} className="flex items-center gap-2 rounded-md px-1 font-semibold tracking-tight">
         <Logo />
-        <span className="hidden sm:inline">pgdeck</span>
+        <span className="hidden sm:inline">mysqldeck</span>
       </a>
       <Slash />
       <DatabaseSwitcher current={db} />

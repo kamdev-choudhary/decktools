@@ -17,6 +17,12 @@ export interface RestoreOptions {
 
 const ACCOUNT_STATEMENT =
   /^(grant|revoke|create\s+(user|role)|alter\s+user|drop\s+(user|role)|rename\s+user|set\s+password|set\s+default\s+role)\b/i;
+/**
+ * mysqldump's replication bookkeeping: GTID_PURGED rewrites server state (and
+ * fails on a server with its own history), SQL_LOG_BIN=0 would hide the
+ * restore from replicas. Neither belongs in loading data.
+ */
+const REPLICATION_STATE = /^set\s+@@(global\.gtid_purged|session\.sql_log_bin)\b/i;
 /** Statements that would leave the database the restore was started in. */
 const SWITCHES_DATABASE = /^(use\b|create\s+(database|schema)\b)/i;
 /** DEFINER=`user`@`host` (or 'user'@'host', user@host, CURRENT_USER) in CREATE VIEW/TRIGGER/ROUTINE/EVENT. */
@@ -68,7 +74,11 @@ export async function restoreScript(ctx: DbContext, body: Readable, opts: Restor
     for (const st of statements) {
       const head = stripLeadingComments(st.sql);
       if (!head) continue;
-      if (SWITCHES_DATABASE.test(head) || (opts.skipOwnership && ACCOUNT_STATEMENT.test(head))) {
+      if (
+        SWITCHES_DATABASE.test(head) ||
+        REPLICATION_STATE.test(head) ||
+        (opts.skipOwnership && ACCOUNT_STATEMENT.test(head))
+      ) {
         result.skipped++;
         continue;
       }

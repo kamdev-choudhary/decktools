@@ -13,7 +13,6 @@ import {
   DropdownMenuTrigger,
 } from '@deck/ui/components/dropdown-menu';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@deck/ui/components/select';
-import { formatPercent } from '@/lib/format';
 import { openInSqlEditor } from '@/lib/sql-draft';
 import { cn } from '@deck/ui/lib/utils';
 import { errorMessage, ErrorAlert, Spinner } from '../feedback';
@@ -35,7 +34,7 @@ const ms = (v: number) =>
 const int = (v: number) =>
   v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e4 ? `${(v / 1e3).toFixed(1)}k` : Math.round(v).toLocaleString();
 
-/** The most expensive statements from pg_stat_statements, with a way to explain them. */
+/** The most expensive statements from performance_schema's digest summary, with a way to explain them. */
 export function SlowQueries({ db, readonly }: { db: string; readonly: boolean }) {
   const qc = useQueryClient();
   const [sort, setSort] = useState<StatementSort>('total');
@@ -46,7 +45,7 @@ export function SlowQueries({ db, readonly }: { db: string; readonly: boolean })
   const enable = useMutation({
     mutationFn: () => api.enableStatements(db),
     onSuccess: (r) => (toast.success(r.message), void refresh()),
-    onError: (e) => toast.error('Could not enable pg_stat_statements', { description: errorMessage(e) }),
+    onError: (e) => toast.error('Could not enable statement statistics', { description: errorMessage(e) }),
   });
   const reset = useMutation({
     mutationFn: () => api.resetStatements(db),
@@ -62,7 +61,7 @@ export function SlowQueries({ db, readonly }: { db: string; readonly: boolean })
           <Gauge className="size-4 text-muted-foreground" />
           Slowest queries
         </h2>
-        <span className="text-xs text-muted-foreground">from pg_stat_statements</span>
+        <span className="text-xs text-muted-foreground">from performance_schema, since the server started</span>
         {data?.status === 'ok' && (
           <div className="ml-auto flex items-center gap-2">
             <Select value={sort} onValueChange={(v) => setSort(v as StatementSort)}>
@@ -126,8 +125,8 @@ export function SlowQueries({ db, readonly }: { db: string; readonly: boolean })
                 <th className="px-3 py-2 text-right font-medium">Per call</th>
                 <th className="px-3 py-2 text-right font-medium">Calls</th>
                 <th className="px-3 py-2 text-right font-medium">Rows</th>
-                <th className="px-3 py-2 text-right font-medium" title="Share of blocks found in shared buffers">
-                  Cache
+                <th className="px-3 py-2 text-right font-medium" title="Rows examined for every row returned">
+                  Examined
                 </th>
                 <th />
               </tr>
@@ -146,6 +145,9 @@ export function SlowQueries({ db, readonly }: { db: string; readonly: boolean })
 
 function StatementRow({ s, share, db }: { s: StatementStat; share: number; db: string }) {
   const oneLine = s.query.replace(/\s+/g, ' ').trim();
+  // Digests have ? for literals; a recorded sample has real values, which EXPLAIN needs.
+  const runnable = s.sample ?? s.query;
+  const examinedWarning = s.rowsExamined > 10_000 && s.rowsExamined > 100 * Math.max(s.rows, 1);
   return (
     <tr className="group hover:bg-muted/40">
       <td className="px-4 py-2">
@@ -172,10 +174,12 @@ function StatementRow({ s, share, db }: { s: StatementStat; share: number; db: s
       <td
         className={cn(
           'px-3 py-2 text-right text-xs tabular-nums',
-          s.cacheHitRatio !== null && s.cacheHitRatio < 0.9 ? 'text-warning' : 'text-muted-foreground',
+          examinedWarning ? 'text-warning' : 'text-muted-foreground',
         )}
+        title={`${int(s.rowsExamined)} rows examined${s.noIndexCalls ? ` · ${int(s.noIndexCalls)} call(s) used no index` : ''}${s.tempDiskTables ? ` · ${int(s.tempDiskTables)} temporary table(s) on disk` : ''}`}
       >
-        {s.cacheHitRatio === null ? '—' : formatPercent(s.cacheHitRatio)}
+        {s.rows > 0 ? `${int(s.rowsExamined / s.rows)}×` : int(s.rowsExamined)}
+        {s.noIndexCalls > 0 && <span className="ml-1 text-[10px] text-warning">no index</span>}
       </td>
       <td className="px-2 py-1.5 text-right">
         <DropdownMenu>
@@ -185,10 +189,10 @@ function StatementRow({ s, share, db }: { s: StatementStat; share: number; db: s
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-52">
-            <DropdownMenuItem onSelect={() => openInSqlEditor(db, s.query, { explain: true })}>
-              <Route /> Explain
+            <DropdownMenuItem disabled={!s.sample} onSelect={() => openInSqlEditor(db, runnable, { explain: true })}>
+              <Route /> {s.sample ? 'Explain a recorded example' : 'Explain (no example recorded)'}
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => openInSqlEditor(db, s.query)}>
+            <DropdownMenuItem onSelect={() => openInSqlEditor(db, runnable)}>
               <SquareTerminal /> Open in SQL editor
             </DropdownMenuItem>
           </DropdownMenuContent>
@@ -204,23 +208,22 @@ function Setup({
   enabling,
   onEnable,
 }: {
-  status: 'not-created' | 'not-preloaded' | 'unavailable';
+  status: 'disabled' | 'off' | 'unavailable';
   readonly: boolean;
   enabling: boolean;
   onEnable: () => void;
 }) {
-  if (status === 'not-created') {
+  if (status === 'disabled') {
     return (
       <div className="flex flex-wrap items-center gap-4 p-5 text-sm">
         <p className="min-w-0 flex-1 text-muted-foreground">
-          The server collects query statistics, but the{' '}
-          <span className="font-mono text-foreground">pg_stat_statements</span> extension isn't created in this database
-          yet.
+          performance_schema is on, but the <span className="font-mono text-foreground">statements_digest</span>{' '}
+          consumer that collects query statistics is turned off.
         </p>
         {!readonly && (
           <Button size="sm" disabled={enabling} onClick={onEnable}>
             {enabling && <Spinner className="text-current" />}
-            Enable for this database
+            Turn it on
           </Button>
         )}
       </div>
@@ -229,9 +232,8 @@ function Setup({
   if (status === 'unavailable') {
     return (
       <p className="p-5 text-sm text-muted-foreground">
-        This server doesn't have the <span className="font-mono text-foreground">pg_stat_statements</span> extension
-        installed. It ships in PostgreSQL's contrib package (often <span className="font-mono">postgresql-contrib</span>
-        ).
+        Query statistics need read access to <span className="font-mono text-foreground">performance_schema</span>,
+        which this account doesn't have.
       </p>
     );
   }
@@ -239,20 +241,16 @@ function Setup({
     <div className="space-y-3 p-5 text-sm">
       <p className="text-muted-foreground">
         To see which queries take the most time, turn on{' '}
-        <span className="font-mono text-foreground">pg_stat_statements</span>. It needs a server restart once:
+        <span className="font-mono text-foreground">performance_schema</span>. It needs a server restart once:
       </p>
       <ol className="list-decimal space-y-2 pl-5 text-muted-foreground">
         <li>
-          Add it to <span className="font-mono text-foreground">postgresql.conf</span>:
+          Add it to the <span className="font-mono text-foreground">[mysqld]</span> section of my.cnf:
           <pre className="mt-1.5 w-fit rounded-md border bg-muted/40 px-3 py-1.5 font-mono text-xs text-foreground">
-            shared_preload_libraries = 'pg_stat_statements'
+            performance_schema = ON
           </pre>
         </li>
-        <li>Restart PostgreSQL.</li>
-        <li>
-          Come back here and choose Enable, or run{' '}
-          <span className="font-mono text-foreground">CREATE EXTENSION pg_stat_statements;</span>
-        </li>
+        <li>Restart the server.</li>
       </ol>
     </div>
   );

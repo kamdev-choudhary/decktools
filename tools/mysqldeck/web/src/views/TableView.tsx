@@ -77,7 +77,7 @@ export function TableView({ db, schema, table, eq, readonly }: TableViewProps) {
             </div>
             {m.comment && <div className="mt-1 opacity-80">{m.comment}</div>}
             {!readonly && !m.editable && (
-              <div className="mt-1 opacity-80">No primary key, so rows can't be edited here.</div>
+              <div className="mt-1 opacity-80">No primary key or NOT NULL unique key, so rows can't be edited here.</div>
             )}
           </TooltipContent>
         </Tooltip>

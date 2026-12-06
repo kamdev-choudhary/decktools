@@ -97,7 +97,7 @@ export interface DbStats {
   deadlocks: number | null;
   tempDiskTables: number;
   tempTables: number;
-  /** Tables in this database whose engine is not InnoDB. */
+  /** Tables and views in this database. */
   tables: TableStats[];
 }
 

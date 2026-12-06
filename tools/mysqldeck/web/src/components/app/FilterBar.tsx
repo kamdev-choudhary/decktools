@@ -33,11 +33,11 @@ const OP_GROUPS: FilterOp[][] = [
   ['=', '!=', '<', '<=', '>', '>='],
   ['contains', 'not contains', 'starts with', 'ends with'],
   ['in', 'not in'],
-  ['like', 'ilike'],
+  ['like', 'not like', 'regexp'],
   ['is null', 'is not null'],
 ];
 // Keep the grouping honest if FILTER_OPS gains an entry.
-if (OP_GROUPS.flat().length !== FILTER_OPS.length) console.warn('pgdeck: OP_GROUPS out of sync with FILTER_OPS');
+if (OP_GROUPS.flat().length !== FILTER_OPS.length) console.warn('mysqldeck: OP_GROUPS out of sync with FILTER_OPS');
 
 const OP_LABEL: Partial<Record<FilterOp, string>> = { '!=': '≠', '<=': '≤', '>=': '≥' };
 
@@ -105,13 +105,15 @@ function ValueInput({
 
   const placeholder = isList(filter.op)
     ? 'a, b, c'
-    : filter.op === 'like' || filter.op === 'ilike'
+    : filter.op === 'like' || filter.op === 'not like'
       ? '%pattern%'
-      : kind === 'number'
-        ? '0'
-        : kind === 'datetime'
-          ? 'YYYY-MM-DD HH:MM'
-          : 'value';
+      : filter.op === 'regexp'
+        ? '^pattern$'
+        : kind === 'number'
+          ? '0'
+          : kind === 'datetime'
+            ? 'YYYY-MM-DD HH:MM'
+            : 'value';
   return (
     <Input
       value={value}

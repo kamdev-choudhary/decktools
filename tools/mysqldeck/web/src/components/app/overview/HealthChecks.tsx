@@ -15,46 +15,51 @@ interface Finding {
   detail: string;
   tables?: { schema: string; name: string }[];
   /** A one-click fix for the listed tables. */
-  fix?: 'analyze' | 'vacuum';
+  fix?: 'analyze' | 'optimize';
 }
 
 const MB = 1024 * 1024;
 
-/** Simple, explainable heuristics over pg_stat counters. */
+/** Simple, explainable heuristics over MySQL's status counters and table statistics. */
 function findings(stats: DbStats): Finding[] {
   const out: Finding[] = [];
-  const tables = stats.tables.filter((t) => t.kind === 'r' || t.kind === 'p');
+  const tables = stats.tables.filter((t) => t.kind === 'r');
 
-  if (stats.cacheHitRatio !== null && stats.cacheHitRatio < 0.99 && stats.transactions.commits > 1000) {
+  if (stats.cacheHitRatio !== null && stats.cacheHitRatio < 0.99 && stats.queries > 10_000) {
     out.push({
-      title: `Cache hit ratio is ${formatPercent(stats.cacheHitRatio)}`,
-      detail: 'Below 99% means many reads go to disk. Consider more shared_buffers or reviewing heavy queries.',
+      title: `Buffer pool hit ratio is ${formatPercent(stats.cacheHitRatio)}`,
+      detail:
+        'Below 99% means many InnoDB reads go to disk. A larger innodb_buffer_pool_size, or fewer full scans, would help.',
     });
   }
 
   if (stats.connections.idleInTransaction > 0) {
     out.push({
       title: `${stats.connections.idleInTransaction} connection(s) idle in transaction`,
-      detail: 'Open transactions hold locks and block vacuum. Check for clients that forget to commit.',
+      detail:
+        'Open transactions hold row locks and keep old row versions (undo) alive. Check for clients that forget to commit.',
     });
   }
 
-  const bloated = tables.filter((t) => t.deadRows > 1000 && t.deadRows / (t.rows + t.deadRows) > 0.2);
-  if (bloated.length) {
+  const fragmented = tables.filter((t) => t.freeBytes > 10 * MB && t.freeBytes > 0.2 * (t.tableBytes + t.indexBytes));
+  if (fragmented.length) {
     out.push({
-      title: `${bloated.length} table(s) with many dead rows`,
-      detail: 'Over 20% dead tuples. VACUUM (or tuning autovacuum) would reclaim space.',
-      tables: bloated,
-      fix: 'vacuum',
+      title: `${fragmented.length} table(s) with a lot of unused space`,
+      detail: `${formatBytes(fragmented.reduce((s, t) => s + t.freeBytes, 0))} allocated but free, usually after big deletes. OPTIMIZE TABLE rebuilds them and gives it back (InnoDB does it online).`,
+      tables: fragmented,
+      fix: 'optimize',
     });
   }
 
-  const seqHeavy = tables.filter((t) => t.rows > 10_000 && (t.seqScans ?? 0) > 10 * Math.max(t.indexScans ?? 0, 1));
-  if (seqHeavy.length) {
+  const scanHeavy = tables.filter(
+    (t) => t.rows > 10_000 && (t.fullScans ?? 0) > 100_000 && (t.fullScans ?? 0) > 10 * Math.max(t.indexReads ?? 0, 1),
+  );
+  if (scanHeavy.length) {
     out.push({
-      title: `${seqHeavy.length} large table(s) mostly read by sequential scans`,
-      detail: 'Over 10k rows and far more seq scans than index scans. They may be missing an index.',
-      tables: seqHeavy,
+      title: `${scanHeavy.length} large table(s) mostly read by full scans`,
+      detail:
+        'Over 10k rows, and far more rows read by scanning than through an index since the server started. They may be missing an index.',
+      tables: scanHeavy,
     });
   }
 
@@ -67,20 +72,28 @@ function findings(stats: DbStats): Finding[] {
     });
   }
 
-  const neverAnalyzed = tables.filter((t) => !t.lastAnalyze && t.rows > 0);
-  if (neverAnalyzed.length) {
+  const notInnodb = tables.filter((t) => t.engine && !/^innodb$/i.test(t.engine));
+  if (notInnodb.length) {
     out.push({
-      title: `${formatNumber(neverAnalyzed.length)} table(s) never analyzed`,
-      detail: 'The planner has no statistics for them. Run ANALYZE so queries get good plans.',
-      tables: neverAnalyzed,
-      fix: 'analyze',
+      title: `${formatNumber(notInnodb.length)} table(s) not using InnoDB`,
+      detail:
+        'Engines such as MyISAM have no transactions, foreign keys or crash recovery, and lock the whole table on writes. ALTER TABLE … ENGINE=InnoDB converts them.',
+      tables: notInnodb,
     });
   }
 
-  if (stats.deadlocks > 0) {
+  if (stats.tempTables > 1000 && stats.tempDiskTables / stats.tempTables > 0.25) {
     out.push({
-      title: `${formatNumber(stats.deadlocks)} deadlock(s) recorded`,
-      detail: 'Transactions locked each other and one was aborted. Check the server log for the queries involved.',
+      title: `${formatPercent(stats.tempDiskTables / stats.tempTables)} of temporary tables went to disk`,
+      detail:
+        'GROUP BY, DISTINCT and UNION over big results spill to disk when they outgrow tmp_table_size. Check the heaviest queries below.',
+    });
+  }
+
+  if (stats.deadlocks) {
+    out.push({
+      title: `${formatNumber(stats.deadlocks)} deadlock(s) since the server started`,
+      detail: 'Transactions locked each other and one was rolled back. SHOW ENGINE INNODB STATUS shows the latest one.',
     });
   }
 
@@ -93,7 +106,7 @@ function FixButton({
   tables,
 }: {
   db: string;
-  action: 'analyze' | 'vacuum';
+  action: 'analyze' | 'optimize';
   tables: { schema: string; name: string }[];
 }) {
   const qc = useQueryClient();
@@ -116,9 +129,9 @@ function FixButton({
       void qc.invalidateQueries({ queryKey: keys.stats(db) });
     },
     onError: (e) =>
-      toast.error(`${action === 'vacuum' ? 'Vacuum' : 'Analyze'} failed`, { description: errorMessage(e) }),
+      toast.error(`${action === 'optimize' ? 'Optimize' : 'Analyze'} failed`, { description: errorMessage(e) }),
   });
-  const Icon = action === 'vacuum' ? Sparkles : Activity;
+  const Icon = action === 'optimize' ? Sparkles : Activity;
   const n = tables.length;
   return (
     <Button
@@ -130,8 +143,8 @@ function FixButton({
     >
       {run.isPending ? <Spinner /> : <Icon />}
       {run.isPending
-        ? `${action === 'vacuum' ? 'Vacuuming' : 'Analyzing'} ${n} table${n === 1 ? '' : 's'}…`
-        : `${action === 'vacuum' ? 'Vacuum' : 'Analyze'} ${n === 1 ? 'it' : n === 2 ? 'both' : `all ${n}`}`}
+        ? `${action === 'optimize' ? 'Optimizing' : 'Analyzing'} ${n} table${n === 1 ? '' : 's'}…`
+        : `${action === 'optimize' ? 'Optimize' : 'Analyze'} ${n === 1 ? 'it' : n === 2 ? 'both' : `all ${n}`}`}
     </Button>
   );
 }
@@ -172,7 +185,9 @@ export function HealthChecks({ db, stats }: { db: string; stats: DbStats }) {
         <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" />
         <div>
           <div className="font-medium">No issues found</div>
-          <p className="text-muted-foreground">Cache, connections, vacuum and index usage all look healthy.</p>
+          <p className="text-muted-foreground">
+            Buffer pool, connections, free space and index usage all look healthy.
+          </p>
         </div>
       </div>
     );

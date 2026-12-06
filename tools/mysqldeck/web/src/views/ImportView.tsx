@@ -67,7 +67,7 @@ const isDump = (it: Item) => it.kind === 'dump-sql' || it.kind === 'dump-custom'
 /** "public.Orders 2024.csv.gz" → the table with that name. */
 function matchTable(fileName: string, tables: TableRef[]): Target | null {
   const base = fileName.replace(/\.gz$/i, '').replace(/\.[^.]+$/, '');
-  const writable = tables.filter((t) => t.kind === 'r' || t.kind === 'p');
+  const writable = tables.filter((t) => t.kind === 'r');
   const dot = base.indexOf('.');
   if (dot > 0) {
     const [s, t] = [base.slice(0, dot), base.slice(dot + 1)];
@@ -98,7 +98,7 @@ export function ImportView({ db }: { db: string }) {
   const tableOptions = useMemo(
     () =>
       (tables.data ?? [])
-        .filter((t) => t.kind === 'r' || t.kind === 'p')
+        .filter((t) => t.kind === 'r')
         .map((t) => ({
           value: `${t.schema}.${t.name}`,
           label: t.schema === 'public' ? t.name : `${t.schema}.${t.name}`,
@@ -704,7 +704,7 @@ function TargetSettings({
       </div>
     );
   if (meta.isError) return <ErrorAlert error={meta.error} />;
-  if (!(meta.data.kind === 'r' || meta.data.kind === 'p'))
+  if (!(meta.data.kind === 'r'))
     return <p className="text-sm text-destructive">Only tables can be imported into.</p>;
   return <ImportSettings file={file} meta={meta.data} disabled={disabled} onPlan={onPlan} />;
 }

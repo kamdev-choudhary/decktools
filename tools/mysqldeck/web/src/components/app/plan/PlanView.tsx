@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import type { ExplainResponse } from '@shared/types';
 import { Badge } from '@deck/ui/components/badge';
 import { Button } from '@deck/ui/components/button';
-import { analyzePlan, DETAIL_KEYS, type AnalyzedNode } from '@/lib/plan';
+import { analyzePlan, type AnalyzedNode } from '@/lib/plan';
 import { cn } from '@deck/ui/lib/utils';
 
 const ms = (v: number) =>
@@ -16,9 +16,7 @@ const int = (v: number) =>
 
 /** EXPLAIN output as an expandable tree with time shares, row estimates and warnings. */
 export function PlanView({ result }: { result: ExplainResponse }) {
-  const exec = result.plan['Execution Time'];
-  const planning = result.plan['Planning Time'];
-  const a = useMemo(() => analyzePlan(result.plan.Plan, result.analyzed, exec), [result, exec]);
+  const a = useMemo(() => analyzePlan(result.plan, result.analyzed), [result]);
   const [open, setOpen] = useState<Set<number>>(() => new Set(a.warnings.map((w) => w.node.id)));
   const allOpen = open.size >= a.flat.length;
 
@@ -34,14 +32,9 @@ export function PlanView({ result }: { result: ExplainResponse }) {
     <section className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b bg-grid-header px-4 py-2 text-xs text-muted-foreground md:px-6">
         <span className="font-mono font-medium text-foreground">{result.analyzed ? 'EXPLAIN ANALYZE' : 'EXPLAIN'}</span>
-        {exec !== undefined && (
+        {result.analyzed && (
           <span>
-            Execution <span className="font-medium text-foreground tabular-nums">{ms(exec)}</span>
-          </span>
-        )}
-        {planning !== undefined && (
-          <span>
-            Planning <span className="tabular-nums">{ms(planning)}</span>
+            Execution <span className="font-medium text-foreground tabular-nums">{ms(a.root.total)}</span>
           </span>
         )}
         {!result.analyzed && (
@@ -50,7 +43,6 @@ export function PlanView({ result }: { result: ExplainResponse }) {
           </span>
         )}
         {result.analyzed && <Badge variant="outline">Ran, then rolled back</Badge>}
-        {result.generic && <Badge variant="outline">Generic plan for $n parameters</Badge>}
         <div className="flex-1" />
         <Button
           variant="ghost"
@@ -65,11 +57,11 @@ export function PlanView({ result }: { result: ExplainResponse }) {
           size="xs"
           onClick={() =>
             void navigator.clipboard
-              .writeText(JSON.stringify([result.plan], null, 2))
-              .then(() => toast.success('Copied plan as JSON'))
+              .writeText(result.text)
+              .then(() => toast.success('Copied the plan as MySQL prints it'))
           }
         >
-          <Copy /> Copy JSON
+          <Copy /> Copy text
         </Button>
       </div>
 
@@ -150,10 +142,7 @@ function PlanRow({
   open: boolean;
   onToggle: () => void;
 }) {
-  const details = DETAIL_KEYS.filter(
-    (k) =>
-      n.node[k] !== undefined && n.node[k] !== null && !(Array.isArray(n.node[k]) && !(n.node[k] as unknown[]).length),
-  );
+  const details = n.details;
   const pct = Math.round(n.share * 100);
   return (
     <>
@@ -206,10 +195,10 @@ function PlanRow({
           )}
         </td>
         <td className="px-3 py-1.5 text-right text-xs text-muted-foreground tabular-nums">
-          {analyzed ? int(n.loops) : '—'}
+          {analyzed ? (n.node.neverExecuted ? 'never' : int(n.loops)) : '—'}
         </td>
         <td className="px-3 py-1.5 text-right text-xs text-muted-foreground tabular-nums md:pr-6">
-          {cost(Number(n.node['Total Cost'] ?? 0))}
+          {n.node.cost !== undefined ? cost(n.node.cost) : '—'}
         </td>
       </tr>
       {open && details.length > 0 && (
@@ -219,12 +208,10 @@ function PlanRow({
               className="grid gap-x-6 gap-y-1 text-xs sm:grid-cols-[max-content_1fr]"
               style={{ marginLeft: `${n.depth * 1.1 + 1.25}rem` }}
             >
-              {details.map((k) => (
+              {details.map(([k, v]) => (
                 <div key={k} className="contents">
                   <dt className="text-muted-foreground">{k}</dt>
-                  <dd className="font-mono break-all">
-                    {Array.isArray(n.node[k]) ? (n.node[k] as unknown[]).join(', ') : String(n.node[k])}
-                  </dd>
+                  <dd className="font-mono break-all">{v}</dd>
                 </div>
               ))}
             </dl>

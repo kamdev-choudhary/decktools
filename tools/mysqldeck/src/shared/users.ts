@@ -251,11 +251,17 @@ export function grantChangesSql(account: Account, changes: GrantChange[]): strin
   );
 }
 
-/** Set exactly the preset's privileges on one database (the REVOKE fails harmlessly when nothing was granted). */
+/**
+ * Set exactly the preset's privileges on one database. The two REVOKEs come
+ * first and fail harmlessly (error 1141) when there was nothing to revoke.
+ */
 export function databasePresetSql(account: Account, db: string, preset: DatabasePreset): string[] {
   const target = `${grantDbSql(db)}.*`;
   const p = DATABASE_PRESETS.find((x) => x.value === preset)!;
-  const out = [`REVOKE ALL PRIVILEGES, GRANT OPTION ON ${target} FROM ${accountSql(account)};`];
+  const out = [
+    `REVOKE ALL PRIVILEGES ON ${target} FROM ${accountSql(account)};`,
+    `REVOKE GRANT OPTION ON ${target} FROM ${accountSql(account)};`,
+  ];
   if (p.privileges.length) out.push(`GRANT ${p.privileges.join(', ')} ON ${target} TO ${accountSql(account)};`);
   return out;
 }

@@ -1,16 +1,13 @@
-import { PostgreSQL, sql as sqlLanguage } from '@codemirror/lang-sql';
+import { MySQL, sql as sqlLanguage } from '@codemirror/lang-sql';
 import { Prec } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import CodeMirror from '@uiw/react-codemirror';
 import {
-  ArrowUpCircle,
-  Blocks,
+  CalendarClock,
   Copy,
-  Hash,
   Power,
   PowerOff,
-  RotateCcw,
   Save,
   SquareFunction,
   SquareTerminal,
@@ -35,17 +32,6 @@ import {
 } from '@deck/ui/components/alert-dialog';
 import { Badge } from '@deck/ui/components/badge';
 import { Button } from '@deck/ui/components/button';
-import { Checkbox } from '@deck/ui/components/checkbox';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@deck/ui/components/dialog';
-import { Input } from '@deck/ui/components/input';
-import { Label } from '@deck/ui/components/label';
 import { dbHref, navigate, objectHref } from '@/lib/router';
 import { sqlThemeDark, sqlThemeLight } from '@/lib/sql-theme';
 import { openInSqlEditor } from '@/lib/sql-draft';
@@ -53,39 +39,43 @@ import { useTheme } from '@deck/ui/components/theme-provider';
 
 const KIND: Record<ObjectKind, { label: string; icon: LucideIcon }> = {
   function: { label: 'Function', icon: SquareFunction },
+  procedure: { label: 'Procedure', icon: SquareTerminal },
   trigger: { label: 'Trigger', icon: Zap },
-  sequence: { label: 'Sequence', icon: Hash },
-  extension: { label: 'Extension', icon: Blocks },
+  event: { label: 'Event', icon: CalendarClock },
 };
+
+/** The SQL editor needs DELIMITER around a body with semicolons in it. */
+const forEditor = (definition: string) =>
+  /;/.test(definition) ? `DELIMITER ;;\n${definition.trimEnd()};;\nDELIMITER ;\n` : `${definition.trimEnd()};\n`;
 
 export function ObjectView({
   db,
   kind,
-  oid,
+  name,
   readonly,
 }: {
   db: string;
   kind: ObjectKind;
-  oid: number;
+  name: string;
   readonly: boolean;
 }) {
   const qc = useQueryClient();
   const q = useQuery({
-    queryKey: [...keys.db(db), 'object', kind, oid],
-    queryFn: () => api.object(db, kind, oid),
+    queryKey: [...keys.db(db), 'object', kind, name],
+    queryFn: () => api.object(db, kind, name),
     retry: false,
   });
-  const [dialog, setDialog] = useState<'drop' | 'restart' | null>(null);
+  const [dropping, setDropping] = useState(false);
 
   const act = useMutation({
     mutationFn: (a: ObjectAction) => api.objectAction(db, a),
     onSuccess: (r, a) => {
       toast.success(r.message);
       void qc.invalidateQueries({ queryKey: keys.db(db) });
-      setDialog(null);
+      setDropping(false);
       if (a.action === 'drop') navigate(dbHref(db), true);
-      else if (a.kind === 'function' && a.action === 'replace' && r.oid && r.oid !== a.oid)
-        navigate(objectHref(db, 'function', r.oid), true);
+      // Saving a definition with a different name creates the object under that name.
+      else if (a.action === 'replace' && r.name && r.name !== a.name) navigate(objectHref(db, a.kind, r.name), true);
     },
     onError: (e) => toast.error('That didn’t work', { description: errorMessage(e) }),
   });
@@ -103,14 +93,7 @@ export function ObjectView({
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
               <Icon className="size-3.5" /> {label}
               {d.schema && <span className="font-mono">· {d.schema}</span>}
-              {kind === 'trigger' && d.properties.find(([k]) => k === 'Status')?.[1] === 'disabled' && (
-                <Badge variant="outline">disabled</Badge>
-              )}
-              {d.update && (
-                <Badge variant="outline" className="border-warning/40 text-warning">
-                  update to {d.update} available
-                </Badge>
-              )}
+              {kind === 'event' && d.enabled === false && <Badge variant="outline">disabled</Badge>}
             </div>
             <h1 className="font-mono text-xl font-semibold break-all">{d.title}</h1>
           </div>
@@ -124,45 +107,25 @@ export function ObjectView({
             >
               <Copy /> Copy SQL
             </Button>
-            {kind === 'function' && (
-              <Button variant="outline" size="sm" onClick={() => openInSqlEditor(db, d.definition)}>
-                <SquareTerminal /> Open in SQL editor
-              </Button>
-            )}
-            {!readonly && kind === 'trigger' && (
+            <Button variant="outline" size="sm" onClick={() => openInSqlEditor(db, forEditor(d.definition))}>
+              <SquareTerminal /> Open in SQL editor
+            </Button>
+            {!readonly && kind === 'event' && (
               <Button
                 variant="outline"
                 size="sm"
                 disabled={act.isPending}
-                onClick={() => {
-                  const off = d.properties.find(([k]) => k === 'Status')?.[1] === 'disabled';
-                  act.mutate({ kind: 'trigger', oid, action: off ? 'enable' : 'disable' });
-                }}
+                onClick={() => act.mutate({ kind: 'event', name, action: d.enabled ? 'disable' : 'enable' })}
               >
-                {d.properties.find(([k]) => k === 'Status')?.[1] === 'disabled' ? (
-                  <>
-                    <Power /> Enable
-                  </>
-                ) : (
+                {d.enabled ? (
                   <>
                     <PowerOff /> Disable
                   </>
+                ) : (
+                  <>
+                    <Power /> Enable
+                  </>
                 )}
-              </Button>
-            )}
-            {!readonly && kind === 'sequence' && (
-              <Button variant="outline" size="sm" onClick={() => setDialog('restart')}>
-                <RotateCcw /> Set next value…
-              </Button>
-            )}
-            {!readonly && kind === 'extension' && d.update && (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={act.isPending}
-                onClick={() => act.mutate({ kind: 'extension', oid, action: 'update' })}
-              >
-                <ArrowUpCircle /> Update to {d.update}
               </Button>
             )}
             {!readonly && (
@@ -170,9 +133,9 @@ export function ObjectView({
                 variant="outline"
                 size="sm"
                 className="text-destructive hover:text-destructive"
-                onClick={() => setDialog('drop')}
+                onClick={() => setDropping(true)}
               >
-                <Trash2 /> {kind === 'extension' ? 'Remove' : 'Drop'}
+                <Trash2 /> Drop
               </Button>
             )}
           </div>
@@ -181,24 +144,14 @@ export function ObjectView({
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_18rem]">
           <div className="min-w-0 space-y-6">
             <DefinitionEditor
-              key={`${oid}:${d.definition}`}
-              title={kind === 'function' ? 'Definition' : kind === 'trigger' ? 'Trigger' : 'Definition'}
+              key={`${kind}:${name}:${d.definition}`}
+              title="Definition"
+              hint="Saving drops the old definition and creates this one; if that fails, the old one is put back."
               initial={d.definition}
               editable={!readonly && d.editable}
               saving={act.isPending}
-              onSave={(sql) => act.mutate({ kind: 'function', oid, action: 'replace', sql })}
+              onSave={(sql) => act.mutate({ kind, name, action: 'replace', sql })}
             />
-            {kind === 'trigger' && d.triggerFunction && (
-              <DefinitionEditor
-                key={`fn:${d.triggerFunction.oid}:${d.triggerFunction.definition}`}
-                title={`Function it runs: ${d.triggerFunction.title}`}
-                initial={d.triggerFunction.definition}
-                editable={!readonly}
-                saving={act.isPending}
-                onSave={(sql) => act.mutate({ kind: 'function', oid: d.triggerFunction!.oid, action: 'replace', sql })}
-                link={objectHref(db, 'function', d.triggerFunction.oid)}
-              />
-            )}
           </div>
           <dl className="h-fit divide-y overflow-hidden rounded-lg border text-sm">
             {d.properties.map(([k, v]) => (
@@ -211,24 +164,29 @@ export function ObjectView({
         </div>
       </div>
 
-      {dialog === 'drop' && (
-        <DropObjectDialog
-          what={`${label.toLowerCase()} ${d.title}`}
-          extension={kind === 'extension'}
-          pending={act.isPending}
-          onClose={() => setDialog(null)}
-          onConfirm={(cascade) => act.mutate({ kind, oid, action: 'drop', cascade } as ObjectAction)}
-        />
-      )}
-      {dialog === 'restart' && d.sequence && (
-        <RestartDialog
-          name={d.name}
-          current={d.sequence.lastValue}
-          increment={d.sequence.increment}
-          pending={act.isPending}
-          onClose={() => setDialog(null)}
-          onConfirm={(value) => act.mutate({ kind: 'sequence', oid, action: 'restart', value })}
-        />
+      {dropping && (
+        <AlertDialog open onOpenChange={(o) => !o && !act.isPending && setDropping(false)}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Drop this {label.toLowerCase()}?</AlertDialogTitle>
+              <AlertDialogDescription>
+                <span className="font-mono break-all text-foreground">{d.title}</span> will be permanently removed.
+                {kind === 'function' && ' Views, triggers and routines that call it will fail until it is recreated.'}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={act.isPending}>Cancel</AlertDialogCancel>
+              <Button
+                variant="destructive"
+                disabled={act.isPending}
+                onClick={() => act.mutate({ kind, name, action: 'drop' })}
+              >
+                {act.isPending && <Spinner className="text-current" />}
+                Drop
+              </Button>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       )}
     </div>
   );
@@ -240,14 +198,14 @@ function DefinitionEditor({
   editable,
   saving,
   onSave,
-  link,
+  hint,
 }: {
   title: string;
+  hint?: string;
   initial: string;
   editable: boolean;
   saving: boolean;
   onSave: (sql: string) => void;
-  link?: string;
 }) {
   const { resolved } = useTheme();
   const [text, setText] = useState(initial);
@@ -261,7 +219,7 @@ function DefinitionEditor({
   });
   const extensions = useMemo(
     () => [
-      sqlLanguage({ dialect: PostgreSQL }),
+      sqlLanguage({ dialect: MySQL }),
       EditorView.lineWrapping,
       // Key handlers run on key presses, after render, so reading the ref here is safe.
       /* oxlint-disable react/refs */
@@ -279,11 +237,7 @@ function DefinitionEditor({
     <section className="overflow-hidden rounded-lg border">
       <div className="flex flex-wrap items-center gap-2 border-b bg-grid-header px-4 py-2 text-xs">
         <span className="min-w-0 truncate font-medium">{title}</span>
-        {link && (
-          <a href={link} className="text-link hover:underline">
-            open
-          </a>
-        )}
+        {hint && editable && <span className="hidden truncate text-muted-foreground lg:inline">{hint}</span>}
         {!editable && <Badge variant="outline">read-only</Badge>}
         <div className="flex-1" />
         {editable && dirty && <span className="text-warning">Unsaved changes</span>}
@@ -314,116 +268,5 @@ function DefinitionEditor({
         />
       </div>
     </section>
-  );
-}
-
-function DropObjectDialog({
-  what,
-  extension,
-  pending,
-  onClose,
-  onConfirm,
-}: {
-  what: string;
-  extension: boolean;
-  pending: boolean;
-  onClose: () => void;
-  onConfirm: (cascade: boolean) => void;
-}) {
-  const [cascade, setCascade] = useState(false);
-  return (
-    <AlertDialog open onOpenChange={(o) => !o && !pending && onClose()}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{extension ? 'Remove extension?' : 'Drop this object?'}</AlertDialogTitle>
-          <AlertDialogDescription>
-            <span className="font-mono break-all text-foreground">{what}</span>{' '}
-            {extension
-              ? 'and every function, type and operator it added will be removed.'
-              : 'will be permanently removed.'}
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <label className="flex cursor-pointer items-start gap-2 text-sm">
-          <Checkbox className="mt-0.5" checked={cascade} onCheckedChange={(v) => setCascade(v === true)} />
-          <span>
-            Cascade
-            <span className="block text-xs text-muted-foreground">
-              Also drop what depends on it (triggers, defaults, columns using its types…).
-            </span>
-          </span>
-        </label>
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
-          <Button variant="destructive" disabled={pending} onClick={() => onConfirm(cascade)}>
-            {pending && <Spinner className="text-current" />}
-            {extension ? 'Remove' : 'Drop'}
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  );
-}
-
-function RestartDialog({
-  name,
-  current,
-  increment,
-  pending,
-  onClose,
-  onConfirm,
-}: {
-  name: string;
-  current: string | null;
-  increment: string;
-  pending: boolean;
-  onClose: () => void;
-  onConfirm: (value: string) => void;
-}) {
-  const suggested = current ? String(BigInt(current) + BigInt(increment)) : '1';
-  const [value, setValue] = useState(suggested);
-  const valid = /^-?\d+$/.test(value.trim());
-  return (
-    <Dialog open onOpenChange={(o) => !o && !pending && onClose()}>
-      <DialogContent className="sm:max-w-md">
-        <form
-          className="space-y-4"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (valid) onConfirm(value.trim());
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>Set next value</DialogTitle>
-            <DialogDescription>
-              The next call to <span className="font-mono text-foreground">nextval('{name}')</span> returns this number.
-              Last handed out: <span className="font-mono text-foreground">{current ?? 'none yet'}</span>.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-1.5">
-            <Label htmlFor="seq-next">Next value</Label>
-            <Input
-              id="seq-next"
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
-              autoFocus
-              inputMode="numeric"
-              className="font-mono"
-            />
-            <p className="text-xs text-muted-foreground">
-              Going lower than values already in use can cause duplicate key errors.
-            </p>
-          </div>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose} disabled={pending}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={!valid || pending}>
-              {pending && <Spinner className="text-current" />}
-              Set next value
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
   );
 }

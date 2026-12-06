@@ -1,29 +1,17 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { toast } from 'sonner';
+import { useQuery } from '@tanstack/react-query';
 import { useInfo } from '@/api/hooks';
-import { Button } from '@deck/ui/components/button';
-import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from '@deck/ui/components/command';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@deck/ui/components/dialog';
 import { openInSqlEditor } from '@/lib/sql-draft';
-import { errorMessage, Spinner } from './feedback';
-import { Blocks, ChevronRight, Hash, Plus, SquareFunction, Zap, type LucideIcon } from 'lucide-react';
+import { CalendarClock, ChevronRight, Plus, SquareFunction, SquareTerminal, Zap, type LucideIcon } from 'lucide-react';
 import { useState } from 'react';
 import type { ObjectKind } from '@shared/types';
 import { api } from '@/api/client';
 import { keys } from '@/api/hooks';
-import { navigate, objectHref, type Route } from '@/lib/router';
+import { objectHref, type Route } from '@/lib/router';
 import { cn } from '@deck/ui/lib/utils';
 import { TruncatedText } from '@deck/ui/components/truncated-text';
 
 interface Item {
-  oid: number;
+  name: string;
   label: string;
   hint: string;
   muted?: boolean;
@@ -31,18 +19,17 @@ interface Item {
 
 const SECTIONS: { kind: ObjectKind; title: string; icon: LucideIcon }[] = [
   { kind: 'function', title: 'Functions', icon: SquareFunction },
+  { kind: 'procedure', title: 'Procedures', icon: SquareTerminal },
   { kind: 'trigger', title: 'Triggers', icon: Zap },
-  { kind: 'sequence', title: 'Sequences', icon: Hash },
-  { kind: 'extension', title: 'Extensions', icon: Blocks },
+  { kind: 'event', title: 'Events', icon: CalendarClock },
 ];
 
-/** Functions, triggers, sequences and extensions under the table list. Collapsed until opened or searched. */
+/** Functions, procedures, triggers and events under the table list. Collapsed until opened or searched. */
 export function ObjectsNav({ db, filter, route }: { db: string; filter: string; route: Route }) {
   const objects = useQuery({ queryKey: [...keys.db(db), 'objects'], queryFn: () => api.objects(db) });
   const [open, setOpen] = useState<Set<ObjectKind>>(() =>
     route.view === 'object' ? new Set([route.kind]) : new Set(),
   );
-  const [installing, setInstalling] = useState(false);
   const readonly = useInfo(db).data?.readonly ?? true;
   const o = objects.data;
   if (!o) return null;
@@ -50,24 +37,20 @@ export function ObjectsNav({ db, filter, route }: { db: string; filter: string; 
   const needle = filter.trim().toLowerCase();
   const items: Record<ObjectKind, Item[]> = {
     function: o.functions.map((f) => ({
-      oid: f.oid,
+      name: f.name,
       label: f.name,
-      hint: `${f.schema}.${f.name}(${f.args})${f.kind === 'p' ? ' · procedure' : f.kind === 'a' ? ' · aggregate' : ''}`,
+      hint: `${f.name}(${f.params})${f.returns ? ` → ${f.returns}` : ''}`,
     })),
-    trigger: o.triggers.map((t) => ({
-      oid: t.oid,
-      label: t.name,
-      hint: `on ${t.schema}.${t.table}${t.enabled ? '' : ' · disabled'}`,
-      muted: !t.enabled,
+    procedure: o.procedures.map((p) => ({ name: p.name, label: p.name, hint: `CALL ${p.name}(${p.params})` })),
+    trigger: o.triggers.map((t) => ({ name: t.name, label: t.name, hint: `${t.timing} on ${t.table}` })),
+    event: o.events.map((e) => ({
+      name: e.name,
+      label: e.name,
+      hint: `${e.schedule}${e.enabled ? '' : ' · disabled'}`,
+      muted: !e.enabled,
     })),
-    sequence: o.sequences.map((s) => ({
-      oid: s.oid,
-      label: s.name,
-      hint: s.ownedBy ? `for ${s.ownedBy}` : `${s.schema}.${s.name}`,
-    })),
-    extension: o.extensions.map((e) => ({ oid: e.oid, label: e.name, hint: `version ${e.version}` })),
   };
-  const activeOid = route.view === 'object' ? route.oid : null;
+  const activeName = route.view === 'object' ? route.name : null;
 
   return (
     <div className="mt-4 border-t pt-3">
@@ -79,12 +62,12 @@ export function ObjectsNav({ db, filter, route }: { db: string; filter: string; 
         const expanded = !!needle || open.has(kind);
         return (
           <div key={kind} className="group/sec relative mt-1">
-            {!readonly && (kind === 'function' || kind === 'extension') && (
+            {!readonly && (
               <button
                 type="button"
-                aria-label={kind === 'function' ? 'New function' : 'Install extension'}
-                title={kind === 'function' ? 'New function (opens a template in the SQL editor)' : 'Install extension'}
-                onClick={() => (kind === 'function' ? openInSqlEditor(db, FUNCTION_TEMPLATE) : setInstalling(true))}
+                aria-label={`New ${kind}`}
+                title={`New ${kind} (opens a template in the SQL editor)`}
+                onClick={() => openInSqlEditor(db, TEMPLATES[kind])}
                 className="absolute top-1 right-8 z-10 rounded p-0.5 text-muted-foreground opacity-0 group-hover/sec:opacity-100 hover:bg-sidebar-accent hover:text-foreground focus-visible:opacity-100"
               >
                 <Plus className="size-3.5" />
@@ -112,12 +95,17 @@ export function ObjectsNav({ db, filter, route }: { db: string; filter: string; 
                 {!list.length && <p className="py-1.5 pl-6 text-xs text-muted-foreground">None</p>}
                 {list.map((i) => (
                   <a
-                    key={i.oid}
-                    href={objectHref(db, kind, i.oid)}
-                    aria-current={activeOid === i.oid ? 'page' : undefined}
+                    key={i.name}
+                    href={objectHref(db, kind, i.name)}
+                    aria-current={
+                      route.view === 'object' && route.kind === kind && activeName === i.name ? 'page' : undefined
+                    }
                     className={cn(
                       'flex h-8 min-w-0 items-center gap-2 rounded-md pr-2 pl-6 text-[13px] text-foreground/80 transition-colors hover:bg-sidebar-accent hover:text-foreground',
-                      activeOid === i.oid && 'bg-sidebar-accent font-medium text-foreground',
+                      route.view === 'object' &&
+                        route.kind === kind &&
+                        activeName === i.name &&
+                        'bg-sidebar-accent font-medium text-foreground',
                       i.muted && 'opacity-60',
                     )}
                   >
@@ -130,86 +118,40 @@ export function ObjectsNav({ db, filter, route }: { db: string; filter: string; 
           </div>
         );
       })}
-      {installing && <InstallExtensionDialog db={db} onClose={() => setInstalling(false)} />}
     </div>
   );
 }
 
-const FUNCTION_TEMPLATE = `CREATE OR REPLACE FUNCTION public.my_function(arg integer)
-RETURNS integer
-LANGUAGE plpgsql
-AS $$
+/** Starting points for the SQL editor, which understands DELIMITER. */
+const TEMPLATES: Record<ObjectKind, string> = {
+  function: `DELIMITER ;;
+CREATE FUNCTION my_function(arg INT)
+RETURNS INT
+DETERMINISTIC
 BEGIN
-  RETURN arg;
-END;
-$$;
-`;
-
-function InstallExtensionDialog({ db, onClose }: { db: string; onClose: () => void }) {
-  const qc = useQueryClient();
-  const available = useQuery({
-    queryKey: [...keys.db(db), 'extensions-available'],
-    queryFn: () => api.availableExtensions(db),
-  });
-  const install = useMutation({
-    mutationFn: (name: string) => api.objectAction(db, { kind: 'extension', action: 'create', name }),
-    onSuccess: (r) => {
-      toast.success(r.message);
-      void qc.invalidateQueries({ queryKey: keys.db(db) });
-      onClose();
-      if (r.oid) navigate(objectHref(db, 'extension', r.oid));
-    },
-    onError: (e) => toast.error('Could not install the extension', { description: errorMessage(e) }),
-  });
-  return (
-    <Dialog open onOpenChange={(o) => !o && !install.isPending && onClose()}>
-      <DialogContent className="flex max-h-[calc(100dvh-4rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg">
-        <DialogHeader className="border-b px-5 py-4">
-          <DialogTitle>Install extension</DialogTitle>
-          <DialogDescription>Extensions this server has available but this database doesn't use yet.</DialogDescription>
-        </DialogHeader>
-        <Command className="min-h-0 flex-1">
-          <CommandInput placeholder="Find an extension…" />
-          <CommandList className="max-h-[50vh]">
-            {available.isPending ? (
-              <div className="flex justify-center p-6">
-                <Spinner />
-              </div>
-            ) : (
-              <CommandEmpty>No matching extensions.</CommandEmpty>
-            )}
-            <CommandGroup>
-              {(available.data ?? []).map((e) => (
-                <CommandItem
-                  key={e.name}
-                  value={e.name}
-                  keywords={[e.comment ?? '']}
-                  onSelect={() => !install.isPending && install.mutate(e.name)}
-                  className="items-start gap-3 py-2"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-[13px]">{e.name}</span>
-                      <span className="text-[11px] text-muted-foreground">{e.defaultVersion}</span>
-                    </div>
-                    {e.comment && <p className="mt-0.5 text-xs text-muted-foreground">{e.comment}</p>}
-                  </div>
-                  {install.isPending && install.variables === e.name ? (
-                    <Spinner />
-                  ) : (
-                    <span className="shrink-0 text-xs text-muted-foreground">Install</span>
-                  )}
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          </CommandList>
-        </Command>
-        <div className="flex justify-end border-t px-5 py-3">
-          <Button variant="outline" size="sm" onClick={onClose} disabled={install.isPending}>
-            Close
-          </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
-}
+  RETURN arg * 2;
+END;;
+DELIMITER ;
+`,
+  procedure: `DELIMITER ;;
+CREATE PROCEDURE my_procedure(IN arg INT)
+BEGIN
+  SELECT arg;
+END;;
+DELIMITER ;
+`,
+  trigger: `DELIMITER ;;
+CREATE TRIGGER my_table_before_insert
+BEFORE INSERT ON my_table
+FOR EACH ROW
+BEGIN
+  SET NEW.created_at = COALESCE(NEW.created_at, NOW());
+END;;
+DELIMITER ;
+`,
+  event: `CREATE EVENT my_event
+ON SCHEDULE EVERY 1 DAY
+DO
+  DELETE FROM my_table WHERE created_at < NOW() - INTERVAL 30 DAY;
+`,
+};

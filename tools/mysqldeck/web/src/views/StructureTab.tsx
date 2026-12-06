@@ -115,7 +115,7 @@ type Dialog =
 
 export function StructureTab({ db, meta }: { db: string; meta: TableMeta }) {
   const info = useInfo(db);
-  const isTable = meta.kind === 'r' || meta.kind === 'p';
+  const isTable = meta.kind === 'r';
   const canEdit = isTable && !(info.data?.readonly ?? true);
   const [dialog, setDialog] = useState<Dialog>(null);
   const pk = new Set(meta.primaryKey);

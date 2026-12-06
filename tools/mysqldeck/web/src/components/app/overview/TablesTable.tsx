@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Eye, Layers, Search, Table2, type LucideIcon } from 'lucide-react';
+import { ArrowDown, ArrowUp, Eye, Search, Table2, type LucideIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { RelKind, TableStats } from '@shared/types';
 import { Badge } from '@deck/ui/components/badge';
@@ -8,20 +8,20 @@ import { navigate, tableHref } from '@/lib/router';
 import { cn } from '@deck/ui/lib/utils';
 import { TruncatedText } from '@deck/ui/components/truncated-text';
 
-const KIND_ICON: Record<RelKind, LucideIcon> = { r: Table2, p: Table2, f: Table2, v: Eye, m: Layers };
+const KIND_ICON: Record<RelKind, LucideIcon> = { r: Table2, v: Eye };
 
-type SortKey = 'name' | 'rows' | 'size' | 'indexes' | 'dead' | 'analyzed';
+type SortKey = 'name' | 'rows' | 'size' | 'indexes' | 'free' | 'updated';
 type KindFilter = 'all' | 'tables' | 'views';
 
-const deadRatio = (t: TableStats) => (t.rows + t.deadRows > 0 ? t.deadRows / (t.rows + t.deadRows) : 0);
+const freeRatio = (t: TableStats) => (t.freeBytes > 0 ? t.freeBytes / (t.tableBytes + t.indexBytes + t.freeBytes) : 0);
 
 const SORTERS: Record<SortKey, (a: TableStats, b: TableStats) => number> = {
   name: (a, b) => `${a.schema}.${a.name}`.localeCompare(`${b.schema}.${b.name}`),
   rows: (a, b) => a.rows - b.rows,
   size: (a, b) => a.totalBytes - b.totalBytes,
   indexes: (a, b) => a.indexBytes - b.indexBytes,
-  dead: (a, b) => deadRatio(a) - deadRatio(b),
-  analyzed: (a, b) => (a.lastAnalyze ?? '').localeCompare(b.lastAnalyze ?? ''),
+  free: (a, b) => a.freeBytes - b.freeBytes,
+  updated: (a, b) => (a.updatedAt ?? '').localeCompare(b.updatedAt ?? ''),
 };
 
 function SortHeader({
@@ -60,12 +60,12 @@ export function TablesTable({ db, tables }: { db: string; tables: TableStats[] }
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'size', desc: true });
 
   const maxBytes = Math.max(...tables.map((t) => t.totalBytes), 1);
-  const viewCount = tables.filter((t) => t.kind === 'v' || t.kind === 'm').length;
+  const viewCount = tables.filter((t) => t.kind === 'v').length;
 
   const shown = useMemo(() => {
     const needle = filter.trim().toLowerCase();
     const list = tables.filter((t) => {
-      const isView = t.kind === 'v' || t.kind === 'm';
+      const isView = t.kind === 'v';
       if (kind === 'tables' && isView) return false;
       if (kind === 'views' && !isView) return false;
       return !needle || `${t.schema}.${t.name}`.toLowerCase().includes(needle);
@@ -120,15 +120,15 @@ export function TablesTable({ db, tables }: { db: string; tables: TableStats[] }
               <SortHeader label="Rows" k="rows" sort={sort} onSort={onSort} />
               <SortHeader label="Size" k="size" sort={sort} onSort={onSort} align="left" />
               <SortHeader label="Indexes" k="indexes" sort={sort} onSort={onSort} />
-              <SortHeader label="Dead rows" k="dead" sort={sort} onSort={onSort} />
-              <SortHeader label="Last analyzed" k="analyzed" sort={sort} onSort={onSort} />
+              <SortHeader label="Free space" k="free" sort={sort} onSort={onSort} />
+              <SortHeader label="Last write" k="updated" sort={sort} onSort={onSort} />
             </tr>
           </thead>
           <tbody className="divide-y">
             {shown.map((t) => {
               const Icon = KIND_ICON[t.kind];
               const href = tableHref(db, t.schema, t.name);
-              const dead = deadRatio(t);
+              const free = freeRatio(t);
               return (
                 <tr
                   key={`${t.schema}.${t.name}`}
@@ -139,14 +139,17 @@ export function TablesTable({ db, tables }: { db: string; tables: TableStats[] }
                     <a href={href} className="flex min-w-0 items-center gap-2.5" onClick={(e) => e.stopPropagation()}>
                       <Icon className="size-4 shrink-0 text-muted-foreground" />
                       <TruncatedText text={t.name} tooltip={`${t.schema}.${t.name}`} className="font-medium" />
-                      {t.schema !== 'public' && (
+                      {t.engine && !/^innodb$/i.test(t.engine) && (
                         <Badge variant="secondary" className="font-mono text-[10px]">
-                          {t.schema}
+                          {t.engine}
                         </Badge>
                       )}
                     </a>
                   </td>
-                  <td className="px-4 py-2.5 text-right tabular-nums" title={formatNumber(t.rows)}>
+                  <td
+                    className="px-4 py-2.5 text-right tabular-nums"
+                    title={`${formatNumber(t.rows)}${t.engine && /^innodb$/i.test(t.engine) ? ' (InnoDB estimate)' : ''}`}
+                  >
                     {formatCompact(t.rows)}
                   </td>
                   <td className="px-4 py-2.5">
@@ -166,16 +169,17 @@ export function TablesTable({ db, tables }: { db: string; tables: TableStats[] }
                   <td
                     className={cn(
                       'px-4 py-2.5 text-right tabular-nums',
-                      dead > 0.2 && t.deadRows > 1000 ? 'text-warning' : 'text-muted-foreground',
+                      free > 0.2 && t.freeBytes > 10 * 1024 * 1024 ? 'text-warning' : 'text-muted-foreground',
                     )}
+                    title="Allocated but unused; OPTIMIZE TABLE gives it back"
                   >
-                    {t.deadRows ? `${formatCompact(t.deadRows)} (${formatPercent(dead, 0)})` : '—'}
+                    {t.freeBytes ? `${formatBytes(t.freeBytes)} (${formatPercent(free, 0)})` : '—'}
                   </td>
                   <td
                     className="px-4 py-2.5 text-right whitespace-nowrap text-muted-foreground"
-                    title={t.lastAnalyze ?? undefined}
+                    title={t.updatedAt ?? 'Not known (InnoDB forgets this on restart)'}
                   >
-                    {t.kind === 'v' ? '—' : formatRelative(t.lastAnalyze)}
+                    {t.kind === 'v' ? '—' : formatRelative(t.updatedAt)}
                   </td>
                 </tr>
               );

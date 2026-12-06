@@ -51,7 +51,8 @@ export async function runTableAction(
   const meta = await getTableMeta(ctx, schema, table);
   const rel = qualified(schema, table);
   const isTable = meta.kind === 'r';
-  const changes = a.action !== 'analyze' && a.action !== 'check';
+  // ANALYZE writes statistics, so only CHECK TABLE works on a read-only session.
+  const changes = a.action !== 'check';
   if (ctx.readonly && changes) throw new UserError(READONLY_MESSAGE, 403);
 
   switch (a.action) {
@@ -148,7 +149,7 @@ export async function runMaintenance(
   action: MaintenanceAction,
   tables: { schema: string; table: string }[],
 ): Promise<{ ok: true; message: string; done: number; failed: { table: string; error: string }[] }> {
-  if (ctx.readonly && action === 'optimize') throw new UserError(READONLY_MESSAGE, 403);
+  if (ctx.readonly && action !== 'check') throw new UserError(READONLY_MESSAGE, 403);
   const failed: { table: string; error: string }[] = [];
   let done = 0;
   for (const t of tables) {

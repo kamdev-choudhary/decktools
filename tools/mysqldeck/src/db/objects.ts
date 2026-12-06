@@ -16,9 +16,9 @@ const CREATE_COLUMN: Record<ObjectKind, number> = { function: 2, procedure: 2, t
 
 export async function listObjects(ctx: DbContext): Promise<DbObjects> {
   const [routines, params, triggers, events, scheduler] = await Promise.all([
-    queryObjects<{ name: string; type: string; returns: string | null; deterministic: string }>(
+    queryObjects<{ name: string; type: string; returns: string | null; is_det: string }>(
       ctx.pool,
-      `SELECT routine_name AS name, routine_type AS type, dtd_identifier AS returns, is_deterministic AS deterministic
+      `SELECT routine_name AS name, routine_type AS type, dtd_identifier AS returns, is_deterministic AS is_det
        FROM information_schema.routines WHERE routine_schema = ? ORDER BY routine_name`,
       [ctx.database],
     ),
@@ -61,7 +61,7 @@ export async function listObjects(ctx: DbContext): Promise<DbObjects> {
     name: r.name,
     params: paramList(r.name, r.type),
     returns: r.type === 'FUNCTION' ? r.returns : null,
-    deterministic: r.deterministic === 'YES',
+    deterministic: r.is_det === 'YES',
   });
 
   return {
@@ -114,14 +114,14 @@ export async function getObject(ctx: DbContext, kind: ObjectKind, name: string):
         returns: string | null;
         definer: string;
         security: string;
-        deterministic: string;
+        is_det: string;
         access: string;
         created: string;
         altered: string;
         comment: string;
       }>(
         ctx.pool,
-        `SELECT dtd_identifier AS returns, definer, security_type AS security, is_deterministic AS deterministic,
+        `SELECT dtd_identifier AS returns, definer, security_type AS security, is_deterministic AS is_det,
                 sql_data_access AS access, created, last_altered AS altered, routine_comment AS comment
          FROM information_schema.routines WHERE routine_schema = ? AND routine_name = ? AND routine_type = ?`,
         [ctx.database, name, KEYWORD[kind]],
@@ -141,7 +141,7 @@ export async function getObject(ctx: DbContext, kind: ObjectKind, name: string):
           ['Kind', kind],
           ['Parameters', args || '(none)'],
           ...prop('Returns', kind === 'function' ? r.returns : null),
-          ['Deterministic', r.deterministic === 'YES' ? 'yes' : 'no'],
+          ['Deterministic', r.is_det === 'YES' ? 'yes' : 'no'],
           ['Data access', r.access.toLowerCase().replace(/_/g, ' ')],
           ['Security', r.security === 'DEFINER' ? 'definer (runs as its definer)' : 'invoker'],
           ['Definer', r.definer],

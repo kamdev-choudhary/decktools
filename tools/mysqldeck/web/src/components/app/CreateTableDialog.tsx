@@ -477,7 +477,7 @@ export function ReferencePicker({
     enabled: !!picked,
   });
   const tableOptions = (tables.data ?? [])
-    .filter((t) => t.kind === 'r' || t.kind === 'p')
+    .filter((t) => t.kind === 'r')
     .map((t) => ({ value: `${t.schema}.${t.name}`, label: t.schema === 'public' ? t.name : undefined }));
   const columnOptions = picked && meta.data ? meta.data.columns.map((c) => ({ value: c.name, hint: c.type })) : [];
 

@@ -4,7 +4,6 @@ import type {
   DatabaseList,
   DbStats,
   DbInfo,
-  AvailableExtension,
   DbObjects,
   ExplainResponse,
   ObjectAction,
@@ -26,7 +25,15 @@ import type {
 } from '@shared/types';
 import type { NewTable } from '@shared/create-table';
 import type { AlterAction } from '@shared/alter';
-import type { GrantChange, RoleAction, RoleDetail, RolesResponse, SchemaPreset } from '@shared/roles';
+import type { Account, DatabasePreset, GrantChange, UserAction, UserDetail, UsersResponse } from '@shared/users';
+
+export interface Catalog {
+  schemas: string[];
+  types: { name: string; kind: string }[];
+  engines: string[];
+  collations: string[];
+  defaultCollation: string;
+}
 
 /**
  * API calls are resolved against the page's own directory, so the UI works
@@ -58,7 +65,7 @@ export const isUnauthorized = (e: unknown) => e instanceof ApiError && e.status 
 async function request<T>(path: string, body?: unknown): Promise<T> {
   const res = await fetch(`${BASE}api/${path}`, {
     method: body === undefined ? 'GET' : 'POST',
-    headers: { 'x-pgdeck': '1', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+    headers: { 'x-mysqldeck': '1', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
     body: body === undefined ? undefined : JSON.stringify(body),
     credentials: 'same-origin',
   });
@@ -75,11 +82,10 @@ export const api = {
   logout: () => request<SessionInfo>('auth/logout', {}),
 
   databases: () => request<DatabaseList>('databases'),
-  createDatabase: (body: { name: string; template?: string }) =>
+  createDatabase: (body: { name: string; charset?: string; collation?: string }) =>
     request<{ ok: true; message: string }>('databases', body),
-  databaseAction: (
-    body: { action: 'rename'; name: string; newName: string } | { action: 'drop'; name: string; force: boolean },
-  ) => request<{ ok: true; message: string }>('databases/action', body),
+  dropDatabase: (name: string) =>
+    request<{ ok: true; message: string }>('databases/action', { action: 'drop', name }),
 
   info: (database: string) => request<DbInfo>(db(database, 'info')),
   tables: (database: string) => request<TableRef[]>(db(database, 'tables')),
@@ -98,7 +104,7 @@ export const api = {
     request<{ ok: true; message: string }>(db(database, 'table-action'), { schema, table, action }),
   createTable: (database: string, spec: NewTable) =>
     request<{ ok: true; message: string }>(db(database, 'create-table'), spec),
-  maintenance: (database: string, action: 'analyze' | 'vacuum', tables: { schema: string; table: string }[]) =>
+  maintenance: (database: string, action: 'analyze' | 'optimize' | 'check', tables: { schema: string; table: string }[]) =>
     request<{ ok: true; message: string; done: number; failed: { table: string; error: string }[] }>(
       db(database, 'maintenance'),
       { action, tables },
@@ -114,22 +120,21 @@ export const api = {
   signalSession: (database: string, pid: number, terminate: boolean) =>
     request<{ ok: true; message: string }>(db(database, 'sessions/signal'), { pid, terminate }),
   objects: (database: string) => request<DbObjects>(db(database, 'objects')),
-  object: (database: string, kind: ObjectKind, oid: number) =>
-    request<ObjectDetail>(db(database, `object?${new URLSearchParams({ kind, oid: String(oid) })}`)),
-  availableExtensions: (database: string) => request<AvailableExtension[]>(db(database, 'extensions/available')),
+  object: (database: string, kind: ObjectKind, name: string) =>
+    request<ObjectDetail>(db(database, `object?${new URLSearchParams({ kind, name })}`)),
   objectAction: (database: string, action: ObjectAction) =>
-    request<{ ok: true; message: string; oid?: number }>(db(database, 'object-action'), action),
-  roles: (database: string) => request<RolesResponse>(db(database, 'roles')),
-  role: (database: string, name: string) => request<RoleDetail>(db(database, `role?${new URLSearchParams({ name })}`)),
-  roleAction: (database: string, action: RoleAction) =>
-    request<{ ok: true; message: string; name?: string }>(db(database, 'role-action'), action),
-  grants: (database: string, role: string, changes: GrantChange[]) =>
-    request<{ ok: true; message: string; statements: string[] }>(db(database, 'grants'), { role, changes }),
-  grantPreset: (database: string, role: string, schema: string, preset: SchemaPreset, future: boolean) =>
-    request<{ ok: true; message: string }>(db(database, 'grant-preset'), { role, schema, preset, future }),
+    request<{ ok: true; message: string; name?: string }>(db(database, 'object-action'), action),
+  users: (database: string) => request<UsersResponse>(db(database, 'users')),
+  user: (database: string, a: Account) =>
+    request<UserDetail>(db(database, `user?${new URLSearchParams({ user: a.user, host: a.host })}`)),
+  userAction: (database: string, action: UserAction) =>
+    request<{ ok: true; message: string; user?: Account }>(db(database, 'user-action'), action),
+  grants: (database: string, account: Account, changes: GrantChange[]) =>
+    request<{ ok: true; message: string; statements: string[] }>(db(database, 'grants'), { account, changes }),
+  databasePreset: (database: string, account: Account, dbName: string, preset: DatabasePreset) =>
+    request<{ ok: true; message: string }>(db(database, 'database-preset'), { account, db: dbName, preset }),
   graph: (database: string) => request<SchemaGraph>(db(database, 'graph')),
-  catalog: (database: string) =>
-    request<{ schemas: string[]; types: { name: string; kind: string }[] }>(db(database, 'catalog')),
+  catalog: (database: string) => request<Catalog>(db(database, 'catalog')),
   ddl: (database: string, schema: string, table: string) =>
     request<{ sql: string }>(db(database, `ddl?${new URLSearchParams({ schema, table })}`)),
 };

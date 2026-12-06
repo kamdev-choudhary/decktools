@@ -25,7 +25,7 @@ function LegendSwatch({ className, label }: { className: string; label: string }
 
 /**
  * Horizontal stacked bars: where disk space goes, split into table data and
- * indexes. Top N relations by total size, the remainder folded into "Other".
+ * indexes. Top N tables by total size, the remainder folded into "Other".
  */
 export function StorageChart({ db, tables }: { db: string; tables: TableStats[] }) {
   const sized = tables.filter((t) => t.totalBytes > 0).sort((a, b) => b.totalBytes - a.totalBytes);
@@ -105,7 +105,7 @@ export function StorageChart({ db, tables }: { db: string; tables: TableStats[] 
       </ul>
       {rest.length > 0 && (
         <p className="border-t pt-3 text-xs text-muted-foreground">
-          +{rest.length} more relation{rest.length > 1 ? 's' : ''} totalling{' '}
+          +{rest.length} more table{rest.length > 1 ? 's' : ''} totalling{' '}
           <span className="text-foreground tabular-nums">{formatBytes(restBytes)}</span>. See the full list below.
         </p>
       )}

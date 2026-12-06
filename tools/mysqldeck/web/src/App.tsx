@@ -17,19 +17,20 @@ import { SqlView } from '@/views/SqlView';
 import { TableView } from '@/views/TableView';
 
 import { ObjectView } from './views/ObjectView';
-import { RolesView } from './views/RolesView';
-import { RoleView } from './views/RoleView';
+import { UsersView } from './views/UsersView';
+import { UserView } from './views/UserView';
 
 // The diagram pulls in React Flow and dagre; load them only when it's opened.
 const DiagramView = lazy(() => import('./views/DiagramView').then((m) => ({ default: m.DiagramView })));
 
-const SIDEBAR_KEY = 'pgdeck.sidebar';
+const SIDEBAR_KEY = 'mysqldeck.sidebar';
 
 export function App() {
   const session = useSession();
 
   if (session.isPending) return <CenteredSpinner />;
-  if (session.isError) return <ErrorAlert error={session.error} title="Cannot reach pgdeck" className="m-6 w-auto" />;
+  if (session.isError)
+    return <ErrorAlert error={session.error} title="Cannot reach mysqldeck" className="m-6 w-auto" />;
   if (!session.data.authenticated) return <LoginView />;
   return <Workspace session={session.data} />;
 }
@@ -96,28 +97,35 @@ function Shell({ db, session }: { db: string; session: SessionInfo }) {
                 ? 'ER diagram'
                 : route.view === 'object'
                   ? route.kind
-                  : route.view === 'roles'
-                    ? 'Roles'
-                    : route.view === 'role'
-                      ? route.name
+                  : route.view === 'users'
+                    ? 'Users'
+                    : route.view === 'user'
+                      ? `${route.user}@${route.host}`
                       : db;
-    document.title = `${where} · pgdeck`;
+    document.title = `${where} · mysqldeck`;
   }, [route, db]);
 
   let content: React.ReactNode;
   if (route.view === 'sql') content = <SqlView db={db} />;
   else if (route.view === 'import') content = <ImportView db={db} />;
   else if (route.view === 'export') content = <ExportView db={db} />;
-  else if (route.view === 'roles') content = <RolesView db={db} readonly={info.data?.readonly ?? false} />;
-  else if (route.view === 'role')
-    content = <RoleView key={route.name} db={db} name={route.name} readonly={info.data?.readonly ?? false} />;
+  else if (route.view === 'users') content = <UsersView db={db} readonly={info.data?.readonly ?? false} />;
+  else if (route.view === 'user')
+    content = (
+      <UserView
+        key={`${route.user}@${route.host}`}
+        db={db}
+        account={{ user: route.user, host: route.host }}
+        readonly={info.data?.readonly ?? false}
+      />
+    );
   else if (route.view === 'object')
     content = (
       <ObjectView
-        key={`${route.kind}:${route.oid}`}
+        key={`${route.kind}:${route.name}`}
         db={db}
         kind={route.kind}
-        oid={route.oid}
+        name={route.name}
         readonly={info.data?.readonly ?? false}
       />
     );

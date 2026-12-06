@@ -308,10 +308,13 @@ export async function importRows(ctx: DbContext, req: ImportRequest, body: Reada
     try {
       await conn.query(head + tuples.join(', '), values);
     } catch (e) {
-      const err = e as Error & { sqlMessage?: string };
+      const err = e as Error & { sqlMessage?: string; detail?: string };
       const first = records[0]!.line;
       const last = records.at(-1)!.line;
-      if (err.sqlMessage) err.message = `${err.message} (in lines ${first}–${last} of the file)`;
+      // "at row N" counts from the start of this INSERT batch.
+      const row = /at row (\d+)/.exec(err.sqlMessage ?? '');
+      const at = row ? records[Number(row[1]) - 1]?.line : undefined;
+      if (err.sqlMessage) err.detail = at ? `Line ${at} of the file.` : `Somewhere in lines ${first}–${last} of the file.`;
       throw err;
     }
     rowCount += records.length;

@@ -93,11 +93,10 @@ export function OverviewView({ db }: { db: string }) {
 
   const derived = useMemo(() => {
     if (!s) return null;
-    const tables = s.tables.filter((t) => t.kind !== 'v' && t.kind !== 'm');
+    const tables = s.tables.filter((t) => t.kind !== 'v');
     return {
       tables: tables.length,
       views: s.tables.length - tables.length,
-      schemas: new Set(s.tables.map((t) => t.schema)).size,
       rows: tables.reduce((n, t) => n + t.rows, 0),
       indexes: s.tables.reduce((n, t) => n + t.indexCount, 0),
       dataBytes: s.tables.reduce((n, t) => n + t.tableBytes, 0),
@@ -122,7 +121,11 @@ export function OverviewView({ db }: { db: string }) {
           <div className="min-w-0 space-y-2">
             <h1 className="truncate text-2xl font-semibold tracking-tight">{db}</h1>
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              {s && <Badge variant="secondary">PostgreSQL {s.serverVersion.split(' ')[0]}</Badge>}
+              {s && (
+                <Badge variant="secondary">
+                  {info.data?.flavor ?? 'MySQL'} {s.serverVersion}
+                </Badge>
+              )}
               {info.data && (
                 <span className="font-mono">
                   {info.data.user}@{info.data.host ?? 'local'}
@@ -130,9 +133,9 @@ export function OverviewView({ db }: { db: string }) {
                 </span>
               )}
               {s && <span>· up {formatDuration(s.uptimeSeconds)}</span>}
-              {s && s.extensions.length > 0 && (
-                <span title={s.extensions.map((e) => `${e.name} ${e.version}`).join(', ')}>
-                  · {s.extensions.length} extension{s.extensions.length > 1 ? 's' : ''}
+              {s && (
+                <span className="font-mono" title={`Default character set ${s.charset}`}>
+                  · {s.collation}
                 </span>
               )}
             </div>
@@ -177,22 +180,23 @@ export function OverviewView({ db }: { db: string }) {
             detail={conns && `${conns.active} active · ${conns.idle} idle · ${conns.idleInTransaction} idle in tx`}
           />
           <StatTile
-            label="Transactions / s"
+            label="Queries / s"
             icon={Activity}
-            value={l ? perSec(l.commitsPerSec + l.rollbacksPerSec) : s ? '—' : undefined}
+            value={l ? perSec(l.queriesPerSec) : s ? '—' : undefined}
             detail={
-              s && `${formatCompact(s.transactions.commits)} committed · ${formatPercent(rollbackShare)} rolled back`
+              s &&
+              `${formatCompact(s.transactions.commits)} commits · ${formatPercent(rollbackShare)} rolled back (server-wide)`
             }
           />
           <StatTile
-            label="Cache hit ratio"
+            label="Buffer pool hit ratio"
             icon={Gauge}
             value={s ? (cache === null ? '—' : formatPercent(cache, 2)) : undefined}
             meter={cache ?? undefined}
             meterTone={cache === null ? 'neutral' : cache >= 0.99 ? 'good' : 'warning'}
             detail={
               cache === null
-                ? 'No block reads yet'
+                ? 'No InnoDB reads yet'
                 : cache >= 0.99
                   ? 'Healthy (≥ 99%)'
                   : 'Below 99%: reads going to disk'
@@ -210,10 +214,10 @@ export function OverviewView({ db }: { db: string }) {
         <div className="grid grid-cols-2 divide-x divide-y overflow-hidden rounded-lg border bg-card sm:grid-cols-3 sm:divide-y-0 lg:grid-cols-6">
           <Fact label="Tables" icon={Database} value={derived ? formatNumber(derived.tables) : '—'} />
           <Fact label="Views" value={derived ? formatNumber(derived.views) : '—'} />
-          <Fact label="Schemas" value={derived ? formatNumber(derived.schemas) : '—'} />
+          <Fact label="Slow queries" value={s ? formatNumber(s.slowQueries) : '—'} />
           <Fact label="Rows (est.)" value={derived ? formatCompact(derived.rows) : '—'} />
           <Fact label="Indexes" value={derived ? formatNumber(derived.indexes) : '—'} />
-          <Fact label="Deadlocks" value={s ? formatNumber(s.deadlocks) : '—'} />
+          <Fact label="Deadlocks" value={s && s.deadlocks !== null ? formatNumber(s.deadlocks) : '—'} />
         </div>
 
         {/* Live charts */}
@@ -252,7 +256,7 @@ export function OverviewView({ db }: { db: string }) {
             <div className="grid gap-3 lg:grid-cols-3">
               <Card
                 title="Storage"
-                aside={<span className="text-xs text-muted-foreground">Largest relations</span>}
+                aside={<span className="text-xs text-muted-foreground">Largest tables</span>}
                 className="lg:col-span-2"
               >
                 <StorageChart db={db} tables={s.tables} />

@@ -37,7 +37,7 @@ function StateDot({ state }: { state: string | null }) {
   return <span className={cn('inline-block size-1.5 shrink-0 rounded-full', tone)} />;
 }
 
-/** Live list of client sessions on this database (pgdeck's own pool excluded). */
+/** Live list of client connections on the server (mysqldeck's own pool excluded). */
 export function ActiveSessions({
   db,
   readonly,
@@ -65,7 +65,7 @@ export function ActiveSessions({
         <h2 className="text-sm font-medium">
           Sessions <span className="text-muted-foreground tabular-nums">{activity.length}</span>
         </h2>
-        <span className="text-xs text-muted-foreground">Excludes pgdeck's own connections</span>
+        <span className="text-xs text-muted-foreground">Excludes mysqldeck's own connections</span>
       </div>
       {!activity.length ? (
         <p className="p-6 text-center text-sm text-muted-foreground">
@@ -84,7 +84,7 @@ export function ActiveSessions({
             </colgroup>
             <thead className="sticky top-0 border-b bg-grid-header text-xs text-muted-foreground">
               <tr className="text-left">
-                <th className="px-4 py-2 font-medium">PID</th>
+                <th className="px-4 py-2 font-medium">ID</th>
                 <th className="px-4 py-2 font-medium">Client</th>
                 <th className="px-4 py-2 font-medium">State</th>
                 <th className="px-4 py-2 text-right font-medium">Time</th>
@@ -97,9 +97,9 @@ export function ActiveSessions({
                 <tr key={a.pid} className="hover:bg-muted/40">
                   <td className="px-4 py-2 font-mono text-xs text-muted-foreground tabular-nums">{a.pid}</td>
                   <td className="px-4 py-2">
-                    <TruncatedText text={a.application || a.user || '—'} className="text-[13px]" />
+                    <TruncatedText text={a.user || '—'} className="text-[13px]" />
                     <TruncatedText
-                      text={`${a.user ?? ''}${a.client ? ` · ${a.client}` : ''}`}
+                      text={[a.client, a.db].filter(Boolean).join(' · ')}
                       className="text-xs text-muted-foreground"
                     />
                   </td>
@@ -108,7 +108,12 @@ export function ActiveSessions({
                       <StateDot state={a.state} />
                       <TruncatedText text={a.state ?? 'unknown'} />
                     </span>
-                    {a.waitEvent && <span className="text-xs text-muted-foreground">waiting: {a.waitEvent}</span>}
+                    {(a.waitEvent || a.command !== 'Query') && (
+                      <TruncatedText
+                        text={[a.command !== 'Query' && a.command, a.waitEvent].filter(Boolean).join(' · ')}
+                        className="text-xs text-muted-foreground"
+                      />
+                    )}
                   </td>
                   <td className="px-4 py-2 text-right text-xs text-muted-foreground tabular-nums">
                     {a.durationSeconds !== null
@@ -161,10 +166,10 @@ export function ActiveSessions({
                               disabled={a.state !== 'active' || signal.isPending}
                               onSelect={() => signal.mutate({ pid: a.pid, terminate: false })}
                             >
-                              <Ban /> Cancel running query
+                              <Ban /> Kill running query
                             </DropdownMenuItem>
                             <DropdownMenuItem variant="destructive" onSelect={() => setTerminating(a)}>
-                              <Unplug /> Terminate session…
+                              <Unplug /> Kill connection…
                             </DropdownMenuItem>
                           </>
                         )}
@@ -181,10 +186,10 @@ export function ActiveSessions({
         <AlertDialog open onOpenChange={(o) => !o && !signal.isPending && setTerminating(null)}>
           <AlertDialogContent>
             <AlertDialogHeader>
-              <AlertDialogTitle>Terminate session {terminating.pid}?</AlertDialogTitle>
+              <AlertDialogTitle>Kill connection {terminating.pid}?</AlertDialogTitle>
               <AlertDialogDescription>
                 Its connection is closed and any open transaction is rolled back. The client (
-                {terminating.application || terminating.user || 'unknown'}) will see a connection error.
+                {terminating.user || 'unknown'}) will see a connection error.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
@@ -195,7 +200,7 @@ export function ActiveSessions({
                 onClick={() => signal.mutate({ pid: terminating.pid, terminate: true })}
               >
                 {signal.isPending && <Spinner className="text-current" />}
-                Terminate
+                Kill connection
               </Button>
             </AlertDialogFooter>
           </AlertDialogContent>

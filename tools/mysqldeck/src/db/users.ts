@@ -202,13 +202,13 @@ export async function applyDatabasePreset(
   preset: DatabasePreset,
 ): Promise<{ ok: true; message: string }> {
   if (ctx.readonly) throw new UserError(READONLY_MESSAGE, 403);
-  const [revoke, ...grants] = databasePresetSql(a, db, preset);
-  try {
-    await exec(ctx.pool, revoke!);
-  } catch (e) {
-    // 1141: there was no grant to revoke.
-    if ((e as { errno?: number }).errno !== 1141) throw e;
+  for (const sql of databasePresetSql(a, db, preset)) {
+    try {
+      await exec(ctx.pool, sql);
+    } catch (e) {
+      // 1141: there was no grant to revoke.
+      if (!(sql.startsWith('REVOKE') && (e as { errno?: number }).errno === 1141)) throw e;
+    }
   }
-  for (const g of grants) await exec(ctx.pool, g);
   return { ok: true, message: `${a.user}@${a.host} now has ${preset === 'none' ? 'no access to' : `${preset} access to`} ${db}` };
 }

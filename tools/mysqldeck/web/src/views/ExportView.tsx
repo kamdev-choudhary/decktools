@@ -58,7 +58,7 @@ function OptionCard({
 export function ExportView({ db }: { db: string }) {
   const stats = useStats(db);
   const tables = useMemo(
-    () => (stats.data?.tables ?? []).filter((t) => t.kind === 'r' || t.kind === 'p'),
+    () => (stats.data?.tables ?? []).filter((t) => t.kind === 'r'),
     [stats.data],
   );
   const [selected, setSelected] = useState<Set<string> | null>(null); // null = everything

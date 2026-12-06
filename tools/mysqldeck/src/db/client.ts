@@ -117,7 +117,11 @@ export async function queryRaw(
   };
 }
 
-/** Rows as objects with plain string/null values: for catalog queries written by mysqldeck. */
+/**
+ * Rows as objects with plain string/null values: for catalog queries written
+ * by mysqldeck. Every field is also available in lower case, since MySQL 8
+ * names information_schema columns in upper case (DATA_TYPE) unless aliased.
+ */
 export async function queryObjects<T>(
   conn: mysql.Pool | mysql.PoolConnection,
   sql: string,
@@ -128,7 +132,13 @@ export async function queryObjects<T>(
   const binary = binaryColumns(fields);
   return (rows as unknown[][]).map((r) => {
     const cells = toCells(r, binary);
-    return Object.fromEntries(names.map((n, i) => [n, cells[i]])) as T;
+    const obj: Record<string, Cell> = {};
+    names.forEach((n, i) => {
+      obj[n] = cells[i] ?? null;
+      const lower = n.toLowerCase();
+      if (!(lower in obj)) obj[lower] = cells[i] ?? null;
+    });
+    return obj as T;
   });
 }
 

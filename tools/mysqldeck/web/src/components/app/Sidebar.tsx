@@ -3,7 +3,6 @@ import {
   Eye,
   FileDown,
   FileUp,
-  Layers,
   LayoutGrid,
   Network,
   Plus,
@@ -21,13 +20,13 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@deck/ui/components/too
 import { CreateTableDialog } from './CreateTableDialog';
 import { ObjectsNav } from './ObjectsNav';
 import { Input } from '@deck/ui/components/input';
-import { dbHref, diagramHref, exportHref, importHref, rolesHref, sqlHref, tableHref, type Route } from '@/lib/router';
+import { dbHref, diagramHref, exportHref, importHref, usersHref, sqlHref, tableHref, type Route } from '@/lib/router';
 import { cn } from '@deck/ui/lib/utils';
 import { ErrorAlert, Spinner } from './feedback';
 import { TableActionsMenu } from './TableActionsMenu';
 import { TruncatedText } from '@deck/ui/components/truncated-text';
 
-const KIND_ICON: Record<RelKind, LucideIcon> = { r: Table2, p: Table2, f: Table2, v: Eye, m: Layers };
+const KIND_ICON: Record<RelKind, LucideIcon> = { r: Table2, v: Eye };
 
 function NavLink({
   href,
@@ -96,8 +95,8 @@ export function SidebarNav({ db, route }: { db: string; route: Route }) {
         <NavLink href={diagramHref(db)} active={route.view === 'diagram'} icon={Network}>
           ER diagram
         </NavLink>
-        <NavLink href={rolesHref(db)} active={route.view === 'roles' || route.view === 'role'} icon={UsersRound}>
-          Roles
+        <NavLink href={usersHref(db)} active={route.view === 'users' || route.view === 'user'} icon={UsersRound}>
+          Users
         </NavLink>
         <NavLink href={importHref(db)} active={route.view === 'import'} icon={FileUp}>
           Import data

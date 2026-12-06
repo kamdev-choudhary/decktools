@@ -3,7 +3,7 @@ import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronDown } from 'lucide-reac
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { alterSql, INDEX_METHODS, validateAlter, type AlterAction, type IndexMethod } from '@shared/alter';
-import { emptyColumn, isIntegerType, type NewColumn } from '@shared/create-table';
+import { emptyColumn, isIntegerType, needsPrefixLength, type NewColumn } from '@shared/create-table';
 import type { Column, TableMeta } from '@shared/types';
 import { api } from '@/api/client';
 import { keys } from '@/api/hooks';
@@ -192,9 +192,8 @@ export function ColumnDialog({
           default: column.default ?? '',
           comment: column.comment ?? '',
         })
-      : emptyColumn({ name: '', type: 'text' }),
+      : emptyColumn({ name: '' }),
   );
-  const [using, setUsing] = useState('');
   const set = (patch: Partial<NewColumn>) =>
     setC((prev) => {
       const next = { ...prev, ...patch };
@@ -208,19 +207,14 @@ export function ColumnDialog({
     if (!column) return { action: 'addColumn', column: { ...c, name: c.name.trim() } };
     const a: Extract<AlterAction, { action: 'alterColumn' }> = { action: 'alterColumn', column: column.name };
     if (c.name.trim() !== column.name) a.newName = c.name.trim();
-    if (c.type.trim() !== column.type) {
-      a.type = c.type.trim();
-      if (using.trim()) a.using = using.trim();
-    }
+    if (c.type.trim() !== column.type) a.type = c.type.trim();
     if (c.nullable !== column.nullable) a.nullable = c.nullable;
-    // With a type change, always send the default: it is dropped and re-set around the change.
-    if (!column.identity && (a.type !== undefined || c.default.trim() !== (column.default ?? '')))
-      a.default = c.default.trim() || null;
+    if (!column.identity && c.default.trim() !== (column.default ?? '')) a.default = c.default.trim() || null;
     if (c.comment.trim() !== (column.comment ?? '')) a.comment = c.comment.trim() || null;
     return a;
-  }, [c, column, using]);
+  }, [c, column]);
 
-  const statements = alterSql(meta.schema, meta.table, change);
+  const statements = alterSql(meta.schema, meta.table, change, meta.columns);
   const errors = validateAlter(change);
   const typeChanged = editing && c.type.trim() !== column.type;
   const hasPk = meta.primaryKey.length > 0;
@@ -268,34 +262,18 @@ export function ColumnDialog({
         </Field>
       </div>
       {typeChanged && (
-        <Field
-          label="Convert existing values with (optional)"
-          htmlFor="col-using"
-          hint={
-            <>
-              A USING expression, e.g.{' '}
-              <span className="font-mono">{`${column!.name}::${c.type.trim() || 'type'}`}</span>. Needed when Postgres
-              can't cast automatically.
-            </>
-          }
-        >
-          <Input
-            id="col-using"
-            value={using}
-            onChange={(e) => setUsing(e.target.value)}
-            placeholder={`${column!.name}::${c.type.trim()}`}
-            spellCheck={false}
-            className="font-mono text-xs"
-          />
-        </Field>
+        <p className="text-[11px] text-warning">
+          MySQL rebuilds the table and converts every value. In strict mode the change fails if a value doesn't fit the
+          new type; otherwise it is truncated with a warning.
+        </p>
       )}
       <Field
         label="Default"
         htmlFor="col-default"
         hint={
           column?.identity
-            ? 'Identity column: values are generated automatically.'
-            : "A SQL expression, e.g. now(), 0 or 'draft'. Leave empty for none."
+            ? 'AUTO_INCREMENT column: values are generated automatically.'
+            : "A value or expression, e.g. 0, 'draft', CURRENT_TIMESTAMP or (UUID()). Leave empty for none."
         }
       >
         <Input
@@ -344,7 +322,7 @@ export function ColumnDialog({
               <Flag
                 on={c.identity}
                 onToggle={() => set({ identity: !c.identity })}
-                title="Auto-increment (identity)"
+                title="AUTO_INCREMENT (the column must also be a key)"
                 disabled={!isIntegerType(c.type)}
               >
                 AUTO-INCREMENT
@@ -377,33 +355,42 @@ export function ColumnDialog({
   );
 }
 
-/** Create an index: ordered columns with ASC/DESC, method, unique, partial WHERE, concurrently. */
+const METHOD_HINT: Record<IndexMethod, string> = {
+  btree: 'default: equality, ranges, sorting',
+  hash: 'MEMORY tables; InnoDB builds a B-tree',
+  fulltext: 'MATCH … AGAINST word search',
+  spatial: 'geometry columns (NOT NULL, SRID set)',
+};
+
+/** Create an index: ordered columns with ASC/DESC and prefix lengths, kind, unique, online. */
 export function IndexDialog({ db, meta, onClose }: { db: string; meta: TableMeta; onClose: () => void }) {
   const alter = useAlter(db, meta.schema, meta.table, onClose);
   const [name, setName] = useState('');
-  const [cols, setCols] = useState<{ name: string; desc: boolean }[]>([]);
+  const [cols, setCols] = useState<{ name: string; desc: boolean; length?: number | null }[]>([]);
   const [unique, setUnique] = useState(false);
   const [method, setMethod] = useState<IndexMethod>('btree');
-  const [concurrently, setConcurrently] = useState(true);
-  const [where, setWhere] = useState('');
+  const [online, setOnline] = useState(true);
+  const typeOf = (col: string) => meta.columns.find((c) => c.name === col)?.type ?? '';
+  const ordered = method === 'btree' || method === 'hash';
 
   const toggle = (col: string) =>
     setCols((prev) =>
-      prev.some((c) => c.name === col) ? prev.filter((c) => c.name !== col) : [...prev, { name: col, desc: false }],
+      prev.some((c) => c.name === col)
+        ? prev.filter((c) => c.name !== col)
+        : [...prev, { name: col, desc: false, length: ordered && needsPrefixLength(typeOf(col)) ? 191 : null }],
     );
   const change: AlterAction = {
     action: 'createIndex',
     name: name.trim(),
-    columns: cols,
-    unique,
+    columns: ordered ? cols : cols.map((c) => ({ name: c.name, desc: false, length: null })),
+    unique: unique && ordered,
     method,
-    concurrently,
-    where,
+    online,
   };
-  const statements = cols.length ? alterSql(meta.schema, meta.table, change) : [];
+  const statements = cols.length ? alterSql(meta.schema, meta.table, change, meta.columns) : [];
   const errors = validateAlter(change);
   const suggested = cols.length
-    ? `${meta.table}_${cols.map((c) => c.name).join('_')}_${unique ? 'key' : 'idx'}`.slice(0, 63)
+    ? `${cols.map((c) => c.name).join('_')}_${unique ? 'key' : 'idx'}`.slice(0, 64)
     : 'auto';
 
   return (
@@ -418,7 +405,10 @@ export function IndexDialog({ db, meta, onClose }: { db: string; meta: TableMeta
       onClose={onClose}
       onSubmit={() => alter.mutate(change)}
     >
-      <Field label="Columns" hint="Click in the order the index should use. The arrow sets ascending / descending.">
+      <Field
+        label="Columns"
+        hint="Click in the order the index should use. TEXT and BLOB columns index a prefix of the given length."
+      >
         <div className="max-h-56 divide-y overflow-y-auto rounded-md border">
           {meta.columns.map((col) => {
             const pos = cols.findIndex((c) => c.name === col.name);
@@ -435,18 +425,36 @@ export function IndexDialog({ db, meta, onClose }: { db: string; meta: TableMeta
                     <span className="rounded bg-primary px-1.5 font-mono text-[10px] text-primary-foreground tabular-nums">
                       {pos + 1}
                     </span>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 gap-1 px-1.5 font-mono text-[11px]"
-                      onClick={() =>
-                        setCols((prev) => prev.map((c) => (c.name === col.name ? { ...c, desc: !c.desc } : c)))
-                      }
-                    >
-                      {sel.desc ? <ArrowDownWideNarrow /> : <ArrowUpNarrowWide />}
-                      {sel.desc ? 'DESC' : 'ASC'}
-                    </Button>
+                    {ordered && (
+                      <Input
+                        aria-label={`Prefix length for ${col.name}`}
+                        title="Index only the first N characters (empty: the whole value)"
+                        inputMode="numeric"
+                        placeholder="len"
+                        value={sel.length ? String(sel.length) : ''}
+                        onChange={(e) => {
+                          const v = e.target.value.replace(/\D/g, '').slice(0, 4);
+                          setCols((prev) =>
+                            prev.map((c) => (c.name === col.name ? { ...c, length: v ? Number(v) : null } : c)),
+                          );
+                        }}
+                        className="h-7 w-14 px-1.5 font-mono text-[11px]"
+                      />
+                    )}
+                    {ordered && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 gap-1 px-1.5 font-mono text-[11px]"
+                        onClick={() =>
+                          setCols((prev) => prev.map((c) => (c.name === col.name ? { ...c, desc: !c.desc } : c)))
+                        }
+                      >
+                        {sel.desc ? <ArrowDownWideNarrow /> : <ArrowUpNarrowWide />}
+                        {sel.desc ? 'DESC' : 'ASC'}
+                      </Button>
+                    )}
                   </>
                 )}
               </div>
@@ -466,7 +474,7 @@ export function IndexDialog({ db, meta, onClose }: { db: string; meta: TableMeta
             className="font-mono text-xs"
           />
         </Field>
-        <Field label="Method">
+        <Field label="Kind">
           <Select value={method} onValueChange={(v) => setMethod(v as IndexMethod)}>
             <SelectTrigger className="w-full font-mono text-xs">
               <SelectValue />
@@ -475,41 +483,19 @@ export function IndexDialog({ db, meta, onClose }: { db: string; meta: TableMeta
               {INDEX_METHODS.map((m) => (
                 <SelectItem key={m} value={m} className="font-mono text-xs">
                   {m}
-                  <span className="ml-2 font-sans text-muted-foreground">
-                    {m === 'btree'
-                      ? 'default, sorting & ranges'
-                      : m === 'gin'
-                        ? 'jsonb, arrays, full-text'
-                        : m === 'gist'
-                          ? 'geometry, ranges'
-                          : m === 'brin'
-                            ? 'huge, naturally ordered'
-                            : m === 'hash'
-                              ? 'equality only'
-                              : 'partitioned data'}
-                  </span>
+                  <span className="ml-2 font-sans text-muted-foreground">{METHOD_HINT[m]}</span>
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
         </Field>
       </div>
-      <Field label="Only rows where (optional)" htmlFor="idx-where" hint="A partial index, e.g. deleted_at IS NULL.">
-        <Input
-          id="idx-where"
-          value={where}
-          onChange={(e) => setWhere(e.target.value)}
-          placeholder="none"
-          spellCheck={false}
-          className="font-mono text-xs"
-        />
-      </Field>
       <div className="space-y-2.5">
         <label className="flex cursor-pointer items-start gap-2 text-sm">
           <Checkbox
             className="mt-0.5"
-            checked={unique}
-            disabled={method !== 'btree'}
+            checked={unique && ordered}
+            disabled={!ordered}
             onCheckedChange={(v) => setUnique(v === true)}
           />
           <span>
@@ -518,11 +504,12 @@ export function IndexDialog({ db, meta, onClose }: { db: string; meta: TableMeta
           </span>
         </label>
         <label className="flex cursor-pointer items-start gap-2 text-sm">
-          <Checkbox className="mt-0.5" checked={concurrently} onCheckedChange={(v) => setConcurrently(v === true)} />
+          <Checkbox className="mt-0.5" checked={online} onCheckedChange={(v) => setOnline(v === true)} />
           <span>
-            Build concurrently
+            Build online
             <span className="block text-xs text-muted-foreground">
-              Slower, but doesn't block writes to the table while it builds.
+              ALGORITHM=INPLACE, LOCK=NONE: writes keep working while it builds. If MySQL can't do that for this index,
+              it fails instead of locking the table.
             </span>
           </span>
         </label>
@@ -544,14 +531,16 @@ export function DropStructureDialog({
   onClose: () => void;
 }) {
   const alter = useAlter(db, meta.schema, meta.table, onClose);
-  const [cascade, setCascade] = useState(false);
-  const [concurrently, setConcurrently] = useState(false);
   const change: AlterAction =
     target.kind === 'column'
-      ? { action: 'dropColumn', column: target.name, cascade }
+      ? { action: 'dropColumn', column: target.name }
       : target.kind === 'index'
-        ? { action: 'dropIndex', name: target.name, cascade, concurrently }
-        : { action: 'dropConstraint', name: target.name, cascade };
+        ? { action: 'dropIndex', name: target.name }
+        : {
+            action: 'dropConstraint',
+            name: target.name,
+            type: meta.constraints.find((c) => c.name === target.name)?.type ?? 'c',
+          };
   const what =
     target.kind === 'column'
       ? 'The column and all of its values will be permanently deleted.'
@@ -570,37 +559,13 @@ export function DropStructureDialog({
           </AlertDialogDescription>
         </AlertDialogHeader>
         <div className="space-y-2.5">
-          {target.kind === 'index' && (
-            <label className="flex cursor-pointer items-start gap-2 text-sm">
-              <Checkbox
-                className="mt-0.5"
-                checked={concurrently}
-                onCheckedChange={(v) => setConcurrently(v === true)}
-              />
-              <span>
-                Concurrently
-                <span className="block text-xs text-muted-foreground">
-                  Don't block the table while dropping. Can't be combined with cascade.
-                </span>
-              </span>
-            </label>
+          {target.kind === 'column' && (
+            <p className="text-xs text-muted-foreground">
+              Indexes on it shrink or go away with it. MySQL refuses if a foreign key uses it.
+            </p>
           )}
-          <label className="flex cursor-pointer items-start gap-2 text-sm">
-            <Checkbox
-              className="mt-0.5"
-              checked={cascade}
-              disabled={concurrently}
-              onCheckedChange={(v) => setCascade(v === true)}
-            />
-            <span>
-              Cascade
-              <span className="block text-xs text-muted-foreground">
-                Also drop views, indexes and constraints that depend on it.
-              </span>
-            </span>
-          </label>
           <pre className="overflow-x-auto rounded-md border bg-muted/30 px-3 py-2 font-mono text-xs">
-            {alterSql(meta.schema, meta.table, change).join('\n')}
+            {alterSql(meta.schema, meta.table, change, meta.columns).join('\n')}
           </pre>
           {alter.isError && <p className="text-sm text-destructive">{errorMessage(alter.error)}</p>}
         </div>

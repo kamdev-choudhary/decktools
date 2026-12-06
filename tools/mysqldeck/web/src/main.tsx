@@ -11,7 +11,7 @@ import { ThemeProvider } from '@deck/ui/components/theme-provider';
 import { App } from './App';
 import './styles.css';
 
-// Any 401 means the session expired (or pgdeck restarted): drop back to the login screen.
+// Any 401 means the session expired (or mysqldeck restarted): drop back to the login screen.
 const onError = (error: unknown) => {
   if (!isUnauthorized(error)) return;
   queryClient.setQueryData<SessionInfo>(keys.session, (s) => (s ? { ...s, authenticated: false, username: null } : s));
@@ -31,7 +31,7 @@ applyFonts(readFonts());
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <ThemeProvider storageKey="pgdeck.theme">
+      <ThemeProvider storageKey="mysqldeck.theme">
         <TooltipProvider delayDuration={300}>
           <App />
           <Toaster position="bottom-right" />
