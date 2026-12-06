@@ -127,8 +127,8 @@ export function OverviewView({ db }: { db: string }) {
                 </Badge>
               )}
               {info.data && (
-                <span className="font-mono">
-                  {info.data.user}@{info.data.host ?? 'local'}
+                <span className="font-mono" title="Account · server host name and port">
+                  {info.data.user} · {info.data.host ?? 'local'}
                   {info.data.port ? `:${info.data.port}` : ''}
                 </span>
               )}

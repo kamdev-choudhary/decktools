@@ -10,7 +10,7 @@ import { cn } from '@deck/ui/lib/utils';
 import { Combobox } from '@deck/ui/components/combobox';
 import { ErrorAlert, Spinner } from '../feedback';
 
-const FORMAT_LABEL: Record<ImportFormat, string> = { csv: 'CSV', tsv: 'TSV (Postgres text)', ndjson: 'JSON Lines' };
+const FORMAT_LABEL: Record<ImportFormat, string> = { csv: 'CSV', tsv: 'TSV (tab-separated)', ndjson: 'JSON Lines' };
 const DELIMITERS = [
   { value: ',', label: 'Comma  ,' },
   { value: ';', label: 'Semicolon  ;' },
@@ -113,7 +113,7 @@ export function ImportSettings({ file, meta, disabled, onPlan }: ImportSettingsP
           : duplicate
             ? `"${duplicate.target}" is mapped more than once.`
             : unmappedCsv
-              ? 'Every file column needs a target column (COPY reads them all).'
+              ? 'Every file column needs a target column (columns are read by position).'
               : null;
 
   // Report the plan upward whenever it changes.

@@ -118,7 +118,7 @@ export function ImportDialog({ db, meta, onClose }: ImportDialogProps) {
               <div>
                 <div className="text-sm font-medium">Drop a file here, or click to browse</div>
                 <div className="mt-1 text-xs text-muted-foreground">
-                  CSV, TSV or JSON Lines, optionally gzipped (.gz). Any size: it streams straight into Postgres.
+                  CSV, TSV or JSON Lines, optionally gzipped (.gz). Any size: it streams straight into MySQL.
                 </div>
               </div>
             </button>

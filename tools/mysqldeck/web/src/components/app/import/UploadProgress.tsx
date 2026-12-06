@@ -26,7 +26,7 @@ export function UploadProgress({ progress }: { progress: Progress }) {
       <div className="flex justify-between gap-3 text-xs text-muted-foreground tabular-nums">
         <span>
           {pct >= 1
-            ? 'Uploaded. Waiting for Postgres to finish…'
+            ? 'Uploaded. Waiting for MySQL to finish…'
             : `${formatBytes(progress.loaded)} of ${formatBytes(progress.total)}`}
         </span>
         <span>

@@ -13,30 +13,20 @@ import { FkField, type FkTarget } from './ForeignKey';
 export type FieldKind =
   'boolean' | 'enum' | 'date' | 'datetime' | 'time' | 'uuid' | 'number' | 'json' | 'line' | 'text';
 
-const NUMERIC_TEXT = /^(int2|int4|int8|float4|float8|numeric|money|oid)$/;
-
-/** Decide which editor a column gets, from its Postgres type. */
+/** Decide which editor a column gets, from its MySQL type. */
 export function fieldKind(col: Column): FieldKind {
   const t = col.typeName;
   if (col.category === 'E' && col.enumValues?.length) return 'enum';
-  if (col.category === 'A') return 'text'; // arrays: literal like {a,b}
-  if (t === 'bool') return 'boolean';
+  // MySQL's BOOLEAN is tinyint(1).
+  if (/^tinyint\(1\)/.test(col.type)) return 'boolean';
   if (t === 'date') return 'date';
-  if (t === 'timestamp' || t === 'timestamptz') return 'datetime';
-  if (t === 'time' || t === 'timetz') return 'time';
-  if (t === 'uuid') return 'uuid';
-  if (t === 'json' || t === 'jsonb') return 'json';
-  if (col.category === 'N' || NUMERIC_TEXT.test(t)) return 'number';
-  if (
-    t === 'varchar' ||
-    t === 'bpchar' ||
-    t === 'name' ||
-    t === 'citext' ||
-    t === 'inet' ||
-    t === 'cidr' ||
-    t === 'macaddr'
-  )
-    return 'line';
+  if (t === 'datetime' || t === 'timestamp') return 'datetime';
+  if (t === 'time') return 'time';
+  if (t === 'json') return 'json';
+  if (col.category === 'N' || t === 'year') return 'number';
+  // A UUID stored as text: char(36) named or defaulted like one.
+  if (/^char\(36\)/.test(col.type) && (/uuid/i.test(col.name) || /uuid\(\)/i.test(col.default ?? ''))) return 'uuid';
+  if (t === 'varchar' || t === 'char' || col.category === 'T' || col.category === 'B') return 'line';
   return 'text';
 }
 
@@ -63,7 +53,7 @@ interface FieldInputProps {
   onChange: (text: string) => void;
 }
 
-/** A type-appropriate editor for one column value. Values stay Postgres text literals. */
+/** A type-appropriate editor for one column value. Values stay MySQL text literals. */
 export function FieldInput({ id, column, db, fk, value, disabled, placeholder, changed, onChange }: FieldInputProps) {
   // Single-line fields fall back to a textarea for unusually long or multi-line values.
   // Decided once from the initial value, so typing past the limit doesn't swap
@@ -95,22 +85,22 @@ export function FieldInput({ id, column, db, fk, value, disabled, placeholder, c
 
   switch (kind) {
     case 'boolean': {
-      // Postgres prints t/f; it accepts both forms back.
-      const current = value === 't' || value === 'true' ? 't' : value === 'f' || value === 'false' ? 'f' : null;
+      // tinyint(1): 1 and 0 (any other number is also "true" to MySQL, but shown as typed).
+      const current = value === '1' || value === 'true' ? '1' : value === '0' || value === 'false' ? '0' : null;
       return (
         <div
           role="radiogroup"
           aria-labelledby={`${id}-label`}
           className={cn('inline-flex rounded-md border p-0.5', disabled && 'pointer-events-none opacity-50', ring)}
         >
-          {(['t', 'f'] as const).map((v) => (
+          {(['1', '0'] as const).map((v) => (
             <button
               key={v}
               type="button"
               role="radio"
               aria-checked={current === v}
-              data-field={v === 't' ? column.name : undefined}
-              id={v === 't' ? id : undefined}
+              data-field={v === '1' ? column.name : undefined}
+              id={v === '1' ? id : undefined}
               disabled={disabled}
               onClick={() => onChange(v)}
               className={cn(
@@ -118,10 +108,11 @@ export function FieldInput({ id, column, db, fk, value, disabled, placeholder, c
                 current === v && 'bg-primary text-primary-foreground hover:text-primary-foreground',
               )}
             >
-              {v === 't' ? 'true' : 'false'}
+              {v === '1' ? 'true (1)' : 'false (0)'}
             </button>
           ))}
-          {current === null && placeholder && (
+          {current === null && value && <span className="self-center px-3 font-mono text-xs">{value}</span>}
+          {current === null && !value && placeholder && (
             <span className="self-center px-3 text-xs text-muted-foreground">{placeholder}</span>
           )}
         </div>

@@ -20,7 +20,7 @@ import { TruncatedText } from '@deck/ui/components/truncated-text';
 interface FieldState {
   text: string;
   isNull: boolean;
-  /** Insert only: leave the column out so Postgres applies its default. */
+  /** Insert only: leave the column out so MySQL applies its default. */
   useDefault: boolean;
 }
 
@@ -215,7 +215,7 @@ export function RowEditor({ meta, db, foreignKeys, mode, row, focusField, onClos
                       <ToggleChip
                         pressed={st.useDefault}
                         onToggle={(on) => update(c.name, { useDefault: on, isNull: false })}
-                        title={c.default ? `Use default: ${c.default}` : 'Leave out so Postgres applies its default'}
+                        title={c.default ? `Use default: ${c.default}` : 'Leave out so MySQL applies its default'}
                       >
                         Default
                       </ToggleChip>

@@ -62,7 +62,7 @@ function labelColumn(meta: TableMeta | undefined, keyColumn: string): Column | u
   return others.find((c) => c.category === 'S');
 }
 
-const shortTarget = (fk: FkTarget) => `${fk.schema === 'public' ? '' : `${fk.schema}.`}${fk.table}.${fk.column}`;
+const shortTarget = (db: string, fk: FkTarget) => `${fk.schema === db ? '' : `${fk.schema}.`}${fk.table}.${fk.column}`;
 
 /* ------------------------------------------------------------------ */
 /* Grid: header link and cell peek                                      */
@@ -77,7 +77,7 @@ export function FkHeaderLink({ db, fk }: { db: string; fk: FkTarget }) {
       title={`Foreign key → ${fk.schema}.${fk.table}(${fk.column})`}
     >
       <Link2 className="size-3" />
-      {shortTarget(fk)}
+      {shortTarget(db, fk)}
     </a>
   );
 }
@@ -102,7 +102,7 @@ function PeekBody({ db, fk, value }: { db: string; fk: FkTarget; value: string }
           </div>
           <div className="min-w-0">
             <div className="truncate text-sm font-medium">
-              {fk.schema === 'public' ? '' : `${fk.schema}.`}
+              {fk.schema === db ? '' : `${fk.schema}.`}
               {fk.table}
             </div>
             <div className="truncate font-mono text-[11px] text-muted-foreground">

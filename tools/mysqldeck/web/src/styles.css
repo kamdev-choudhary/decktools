@@ -2,7 +2,7 @@
 @import 'tw-animate-css';
 @import '@deck/ui/styles.css';
 
-/* pgdeck-specific styles. Shared tokens and base styles live in @deck/ui. */
+/* mysqldeck-specific styles. Shared tokens and base styles live in @deck/ui. */
 
 /* CodeMirror colours come from lib/sql-theme.ts; this only sizes it. */
 @layer components {
@@ -21,7 +21,7 @@
 .dark {
   --diagram-edge: #4d4d4d;
 }
-.pgdeck-flow .react-flow {
+.mysqldeck-flow .react-flow {
   --xy-background-color: var(--background);
   --xy-background-pattern-color: var(--border);
   --xy-minimap-background-color: var(--card);
@@ -33,13 +33,13 @@
   --xy-controls-button-border-color: var(--border);
   --xy-node-boxshadow-selected: none;
 }
-.pgdeck-flow .react-flow__controls,
-.pgdeck-flow .react-flow__minimap {
+.mysqldeck-flow .react-flow__controls,
+.mysqldeck-flow .react-flow__minimap {
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 8px;
   box-shadow: none;
 }
-.pgdeck-flow .react-flow__node-table {
+.mysqldeck-flow .react-flow__node-table {
   cursor: pointer;
 }

@@ -24,7 +24,7 @@ export function uploadFile<T>(
   const xhr = new XMLHttpRequest();
   const promise = new Promise<T>((resolve, reject) => {
     xhr.open('POST', `${BASE}api/db/${encodeURIComponent(db)}/${endpoint}?${params}`);
-    xhr.setRequestHeader('x-pgdeck', '1');
+    xhr.setRequestHeader('x-mysqldeck', '1');
     xhr.setRequestHeader('content-type', 'application/octet-stream');
     xhr.upload.onprogress = (e) => onProgress(e.loaded, e.total || file.size);
     xhr.onload = () => {
@@ -44,7 +44,7 @@ export function uploadFile<T>(
   return { promise, abort: () => xhr.abort() };
 }
 
-/** Table import (COPY into one table). */
+/** Table import (batched INSERTs into one table). */
 export const uploadImport = (
   db: string,
   file: File,

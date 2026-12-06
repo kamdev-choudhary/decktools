@@ -1,4 +1,4 @@
-import { PostgreSQL, sql as sqlLanguage, type SQLNamespace } from '@codemirror/lang-sql';
+import { MySQL, sql as sqlLanguage, type SQLNamespace } from '@codemirror/lang-sql';
 import { Prec } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import CodeMirror from '@uiw/react-codemirror';
@@ -31,7 +31,7 @@ const HISTORY_MAX = 30;
 
 export function SqlView({ db }: { db: string }) {
   const draftKey = sqlDraftKey(db);
-  const historyKey = `pgdeck.sql.history.${db}`;
+  const historyKey = `mysqldeck.sql.history.${db}`;
 
   const { resolved } = useTheme();
   const tables = useTables(db);
@@ -80,7 +80,7 @@ export function SqlView({ db }: { db: string }) {
 
     run.mutate(text, {
       onError: (e) => {
-        // Put the cursor where Postgres says the error is.
+        // Put the cursor where MySQL says the error is.
         if (e instanceof ApiError && e.position && view) {
           const anchor = Math.min(from + e.position - 1, view.state.doc.length);
           view.dispatch({ selection: { anchor }, scrollIntoView: true });
@@ -101,8 +101,11 @@ export function SqlView({ db }: { db: string }) {
   // Arrived from "Explain" elsewhere (e.g. the slow queries list): explain once on open.
   useEffect(() => {
     if (storage.get(autoExplainKey(db)) !== '1') return;
-    storage.set(autoExplainKey(db), '');
-    const t = setTimeout(() => explainRef.current(false), 0);
+    // Clear the flag only when it fires: StrictMode runs this effect twice and cancels the first timer.
+    const t = setTimeout(() => {
+      storage.set(autoExplainKey(db), '');
+      explainRef.current(false);
+    }, 0);
     return () => clearTimeout(t);
   }, [db]);
 
@@ -114,7 +117,7 @@ export function SqlView({ db }: { db: string }) {
 
   const extensions = useMemo(
     () => [
-      sqlLanguage({ dialect: PostgreSQL, schema, defaultSchema: 'public' }),
+      sqlLanguage({ dialect: MySQL, schema, defaultSchema: db }),
       // Key handlers run on key presses, after render, so reading the refs here is safe.
       /* oxlint-disable react/refs */
       Prec.highest(
@@ -126,7 +129,7 @@ export function SqlView({ db }: { db: string }) {
       /* oxlint-enable react/refs */
       EditorView.lineWrapping,
     ],
-    [schema],
+    [schema, db],
   );
 
   const error = run.error;

@@ -11,7 +11,7 @@ const MAX_CELL_CHARS = 300;
 export interface DataGridProps {
   fields: string[];
   rows: Cell[][];
-  /** Column name → Postgres type, shown under headers and used for alignment. */
+  /** Column name → MySQL type, shown under headers and used for alignment. */
   types?: Record<string, string>;
   primaryKey?: string[];
   sort?: { col: string; dir: SortDir } | null;

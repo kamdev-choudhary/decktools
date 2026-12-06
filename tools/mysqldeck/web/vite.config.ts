@@ -24,9 +24,9 @@ export default defineConfig({
     chunkSizeWarningLimit: 1500,
   },
   server: {
-    port: 47616,
+    port: 47916,
     strictPort: true,
-    // `pnpm dev` starts the API on its default port 47615 with --no-auth.
-    proxy: { '/api': { target: 'http://127.0.0.1:47615', ws: true } },
+    // `pnpm dev` starts the API on its default port 47915 with --no-auth.
+    proxy: { '/api': { target: 'http://127.0.0.1:47915', ws: true } },
   },
 });

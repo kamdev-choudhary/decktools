@@ -169,7 +169,7 @@ export function csvParser(delimiter: string) {
 
 const TSV_ESCAPES: Record<string, string> = { '0': '\0', b: '\b', n: '\n', r: '\r', t: '\t', Z: '\x1a', '\\': '\\' };
 
-/** LOAD DATA / Postgres text format: tab-separated, \N is NULL, backslash escapes. */
+/** LOAD DATA / SELECT … INTO OUTFILE text format: tab-separated, \N is NULL, backslash escapes. */
 export function tsvParser() {
   let buffered = '';
   let line = 0;

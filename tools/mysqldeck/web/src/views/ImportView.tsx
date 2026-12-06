@@ -57,14 +57,14 @@ interface Item {
   open: boolean;
   status: Status;
   progress?: Progress;
-  result?: { rows: number; tables?: number };
+  result?: { rows: number; statements?: number };
   error?: unknown;
 }
 
 const norm = (s: string) => s.toLowerCase().replace(/[\s\-.]+/g, '_');
-const isDump = (it: Item) => it.kind === 'dump-sql' || it.kind === 'dump-custom';
+const isDump = (it: Item) => it.kind === 'dump-sql';
 
-/** "public.Orders 2024.csv.gz" → the table with that name. */
+/** "Orders 2024.csv.gz" or "shop.orders.csv" → the table with that name. */
 function matchTable(fileName: string, tables: TableRef[]): Target | null {
   const base = fileName.replace(/\.gz$/i, '').replace(/\.[^.]+$/, '');
   const writable = tables.filter((t) => t.kind === 'r');
@@ -75,7 +75,7 @@ function matchTable(fileName: string, tables: TableRef[]): Target | null {
     if (hit) return { schema: hit.schema, table: hit.name };
   }
   const hits = writable.filter((x) => norm(x.name) === norm(base));
-  const hit = hits.find((x) => x.schema === 'public') ?? hits[0];
+  const hit = hits[0];
   return hit ? { schema: hit.schema, table: hit.name } : null;
 }
 
@@ -101,9 +101,9 @@ export function ImportView({ db }: { db: string }) {
         .filter((t) => t.kind === 'r')
         .map((t) => ({
           value: `${t.schema}.${t.name}`,
-          label: t.schema === 'public' ? t.name : `${t.schema}.${t.name}`,
+          label: t.schema === db ? t.name : `${t.schema}.${t.name}`,
         })),
-    [tables.data],
+    [tables.data, db],
   );
 
   const update = (id: number, patch: Partial<Item>) =>
@@ -116,7 +116,7 @@ export function ImportView({ db }: { db: string }) {
       file,
       kind: null,
       gzip: false,
-      restore: { single: true, skipOwnership: true },
+      restore: { single: false, skipOwnership: true },
       target: null,
       matched: false,
       plan: null,
@@ -160,7 +160,6 @@ export function ImportView({ db }: { db: string }) {
       if (isDump(it)) {
         const params = new URLSearchParams({
           gzip: it.gzip ? '1' : '0',
-          custom: it.kind === 'dump-custom' ? '1' : '0',
           single: it.restore.single ? '1' : '0',
           skipOwnership: it.restore.skipOwnership ? '1' : '0',
         });
@@ -177,7 +176,7 @@ export function ImportView({ db }: { db: string }) {
       abortRef.current = job.abort;
       try {
         const r = await job.promise;
-        const result = 'copies' in r ? { rows: r.rows, tables: r.copies } : { rows: r.rowCount };
+        const result = 'statements' in r ? { rows: r.rows, statements: r.statements } : { rows: r.rowCount };
         update(it.id, { status: 'done', result, open: false, progress: undefined });
         ok++;
         rows += result.rows;
@@ -216,7 +215,7 @@ export function ImportView({ db }: { db: string }) {
               <p className="text-sm text-muted-foreground">
                 Drop table files (<span className="font-mono text-foreground">users.csv</span> →{' '}
                 <span className="font-mono text-foreground">users</span>) or a whole database backup from{' '}
-                <span className="font-mono text-foreground">pg_dump</span>.
+                <span className="font-mono text-foreground">mysqldump</span>.
               </p>
             </div>
             {items.length > 0 && (
@@ -235,7 +234,7 @@ export function ImportView({ db }: { db: string }) {
 
           {readonly && (
             <ErrorAlert
-              error={new Error('pgdeck is running with --readonly, so importing is disabled.')}
+              error={new Error('mysqldeck is running with --readonly, so importing is disabled.')}
               title="Read-only"
             />
           )}
@@ -331,9 +330,9 @@ export function ImportView({ db }: { db: string }) {
                     <b className="font-medium text-foreground">CSV / TSV / JSON Lines</b>: data for one table each
                   </li>
                   <li>
-                    <b className="font-medium text-foreground">Database backups</b>:{' '}
-                    <span className="font-mono">pg_dump</span> plain SQL (.sql) or custom format (.dump), restoring all
-                    their tables at once
+                    <b className="font-medium text-foreground">Database backups</b>: SQL from{' '}
+                    <span className="font-mono">mysqldump</span>, MariaDB or mysqldeck, restoring their tables, views,
+                    routines, triggers and events at once
                   </li>
                   <li>
                     Any of them gzipped (<span className="font-mono">.gz</span>). Files are recognised by their content,
@@ -348,8 +347,8 @@ export function ImportView({ db }: { db: string }) {
                     <span className="font-mono text-foreground">orders</span>
                   </li>
                   <li>
-                    <span className="font-mono text-foreground">sales.orders.csv.gz</span> →{' '}
-                    <span className="font-mono text-foreground">sales.orders</span>
+                    <span className="font-mono text-foreground">Order Items.csv.gz</span> →{' '}
+                    <span className="font-mono text-foreground">order_items</span>
                   </li>
                   <li>Case, spaces and dashes are ignored. Columns are matched by name; review them with ⌄.</li>
                 </ul>
@@ -357,11 +356,11 @@ export function ImportView({ db }: { db: string }) {
               <InfoCard title="Good to know">
                 <ul className="space-y-1.5">
                   <li>Each file is one transaction: an error rolls that file back and tells you the line.</li>
-                  <li>Backups create their tables, so restore into an empty database (or one without those tables).</li>
                   <li>
-                    Custom-format backups need <span className="font-mono">pg_restore</span> installed where pgdeck
-                    runs.
+                    Backups go into this database: <span className="font-mono">USE</span> and{' '}
+                    <span className="font-mono">CREATE DATABASE</span> lines in the file are skipped.
                   </li>
+                  <li>Most dumps drop and recreate their tables, replacing what is there.</li>
                   <li>Files run top to bottom. Put referenced tables first (e.g. users before orders).</li>
                 </ul>
               </InfoCard>
@@ -430,7 +429,7 @@ function StatusBadge({ item }: { item: Item }) {
       return (
         <Badge variant="outline" className="gap-1 border-success/40 text-success">
           <CheckCircle2 /> {formatNumber(item.result?.rows ?? 0)} rows
-          {item.result?.tables !== undefined && ` · ${item.result.tables} tables`}
+          {item.result?.statements !== undefined && ` · ${formatNumber(item.result.statements)} statements`}
         </Badge>
       );
     case 'failed':
@@ -496,9 +495,9 @@ function DumpCard({ db, item, busy, onOptions, onToggle, onRemove }: DumpCardPro
             {item.file.name}
           </div>
           <div className="truncate text-xs text-muted-foreground">
-            {formatBytes(item.file.size)} · {item.kind === 'dump-custom' ? 'pg_dump custom format' : 'SQL backup'}
+            {formatBytes(item.file.size)} · SQL backup
             {item.gzip && ' · gzip'}
-            {d?.source && item.kind !== 'dump-custom' && ` · ${d.source}`}
+            {d?.source && ` · ${d.source}`}
             {d && d.tables.length > 0 && ` · ${d.tables.length}${d.partial ? '+' : ''} tables`}
           </div>
         </div>
@@ -543,7 +542,10 @@ function DumpCard({ db, item, busy, onOptions, onToggle, onRemove }: DumpCardPro
             />
             <span>
               Single transaction
-              <span className="block text-xs text-muted-foreground">Any error rolls back the whole restore.</span>
+              <span className="block text-xs text-muted-foreground">
+                Rolls back the data on an error. MySQL commits CREATE and DROP statements as they run, so only for
+                data-only scripts.
+              </span>
             </span>
           </label>
           <label className="flex cursor-pointer items-start gap-2 text-sm">
@@ -554,9 +556,9 @@ function DumpCard({ db, item, busy, onOptions, onToggle, onRemove }: DumpCardPro
               onCheckedChange={(v) => onOptions({ ...item.restore, skipOwnership: v === true })}
             />
             <span>
-              Skip ownership and privileges
+              Skip accounts and DEFINER
               <span className="block text-xs text-muted-foreground">
-                Ignore OWNER TO / GRANT for roles that may not exist here.
+                Ignore CREATE USER / GRANT, and create views and routines as you instead of their original definer.
               </span>
             </span>
           </label>
@@ -704,7 +706,6 @@ function TargetSettings({
       </div>
     );
   if (meta.isError) return <ErrorAlert error={meta.error} />;
-  if (!(meta.data.kind === 'r'))
-    return <p className="text-sm text-destructive">Only tables can be imported into.</p>;
+  if (!(meta.data.kind === 'r')) return <p className="text-sm text-destructive">Only tables can be imported into.</p>;
   return <ImportSettings file={file} meta={meta.data} disabled={disabled} onPlan={onPlan} />;
 }

@@ -57,10 +57,7 @@ function OptionCard({
 
 export function ExportView({ db }: { db: string }) {
   const stats = useStats(db);
-  const tables = useMemo(
-    () => (stats.data?.tables ?? []).filter((t) => t.kind === 'r'),
-    [stats.data],
-  );
+  const tables = useMemo(() => (stats.data?.tables ?? []).filter((t) => t.kind === 'r'), [stats.data]);
   const [selected, setSelected] = useState<Set<string> | null>(null); // null = everything
   const [filter, setFilter] = useState('');
   const [contents, setContents] = useState<Contents>('both');
@@ -167,7 +164,7 @@ export function ExportView({ db }: { db: string }) {
                       <Checkbox checked={isSelected(t)} onCheckedChange={() => toggle(t)} />
                       <span className="flex min-w-0 items-center gap-2">
                         <TruncatedText text={t.name} tooltip={id(t)} className="font-mono text-[13px]" />
-                        {t.schema !== 'public' && (
+                        {t.schema !== db && (
                           <Badge variant="secondary" className="font-mono text-[10px]">
                             {t.schema}
                           </Badge>
@@ -206,7 +203,7 @@ export function ExportView({ db }: { db: string }) {
                   onClick={() => setFormat('sql')}
                   icon={FileCode2}
                   title="SQL backup (.sql)"
-                  text="One file. Restore with psql, or drop it on pgdeck's Import page."
+                  text="One file. Restore with the mysql client, or drop it on mysqldeck's Import page."
                 />
                 <OptionCard
                   active={format === 'zip'}
@@ -248,11 +245,11 @@ export function ExportView({ db }: { db: string }) {
                 <div className="tabular-nums">
                   ~{formatCompact(rows)} rows · {formatBytes(bytes)} of table data
                 </div>
-                {whole && contents !== 'data' && (
-                  <div>Includes schemas, extensions, types, sequences, functions, views and triggers.</div>
-                )}
+                {whole && contents !== 'data' && <div>Includes views, functions, procedures, triggers and events.</div>}
                 {!whole && contents !== 'data' && (
-                  <div>Views, functions and extensions are only included for the whole database.</div>
+                  <div>
+                    Triggers on these tables are included; views, routines and events only for the whole database.
+                  </div>
                 )}
                 <div>All tables are read from one consistent snapshot.</div>
               </div>

@@ -79,7 +79,7 @@ function ValueInput({
   if (!isList(filter.op) && kind === 'boolean') {
     return (
       <div className="inline-flex h-8 flex-1 rounded-md border p-0.5" role="radiogroup" aria-label="Value">
-        {(['t', 'f'] as const).map((v) => (
+        {(['1', '0'] as const).map((v) => (
           <button
             key={v}
             type="button"
@@ -91,7 +91,7 @@ function ValueInput({
               value === v && 'bg-primary text-primary-foreground hover:text-primary-foreground',
             )}
           >
-            {v === 't' ? 'true' : 'false'}
+            {v === '1' ? 'true' : 'false'}
           </button>
         ))}
       </div>

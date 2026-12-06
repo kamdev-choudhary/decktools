@@ -39,8 +39,7 @@ export function UserMenu({ session, info }: { session: SessionInfo; info?: DbInf
           <div className="text-sm font-medium">{session.authRequired ? name : 'Auth disabled'}</div>
           {info && (
             <div className="truncate text-xs text-muted-foreground" title={info.version}>
-              {info.user}@{info.host ?? 'local'}
-              {info.port ? `:${info.port}` : ''} · {info.version.split(' ').slice(0, 2).join(' ')}
+              {info.user} · {info.flavor} {info.version.split('-')[0]}
             </div>
           )}
         </DropdownMenuLabel>

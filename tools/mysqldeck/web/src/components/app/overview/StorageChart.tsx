@@ -31,7 +31,7 @@ export function StorageChart({ db, tables }: { db: string; tables: TableStats[] 
   const sized = tables.filter((t) => t.totalBytes > 0).sort((a, b) => b.totalBytes - a.totalBytes);
   const bars: Bar[] = sized.slice(0, TOP_N).map((t) => ({
     key: `${t.schema}.${t.name}`,
-    label: t.schema === 'public' ? t.name : `${t.schema}.${t.name}`,
+    label: t.schema === db ? t.name : `${t.schema}.${t.name}`,
     href: tableHref(db, t.schema, t.name),
     data: t.tableBytes,
     index: t.indexBytes,

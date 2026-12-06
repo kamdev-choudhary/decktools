@@ -74,7 +74,7 @@ export function downloadText(filename: string, text: string, mime: string): void
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** 1-based character offset → line/column, for Postgres error positions. */
+/** 1-based character offset → line/column, for MySQL error positions. */
 export function lineCol(text: string, position: number): { line: number; col: number } {
   const before = text.slice(0, Math.max(position - 1, 0));
   const lines = before.split('\n');

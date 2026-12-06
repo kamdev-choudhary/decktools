@@ -60,12 +60,15 @@ export function analyzePlan(plan: PlanNode, analyzed: boolean): PlanAnalysis {
   let id = 0;
   const flat: AnalyzedNode[] = [];
 
-  // Inclusive time across all loops; MySQL reports the per-loop average.
-  const inclusive = (n: PlanNode): number =>
-    analyzed ? num(n.actualLastMs) * Math.max(1, num(n.loops)) : num(n.cost);
+  // Inclusive time across all loops (MySQL reports the per-loop average), or
+  // cumulative cost. Steps MySQL prints no figures for (Sort, Aggregate using a
+  // temporary table, …) take their children's total, so they don't read as free.
+  const inclusive = (n: PlanNode, childTotal: number): number => {
+    if (analyzed) return n.actualLastMs === undefined ? childTotal : num(n.actualLastMs) * Math.max(1, num(n.loops));
+    return n.cost === undefined ? childTotal : n.cost;
+  };
 
   const walk = (n: PlanNode, depth: number): AnalyzedNode => {
-    const total = inclusive(n);
     const { label, detail } = describe(n.operation);
     const loops = Math.max(1, num(n.loops));
     const est = num(n.rows);
@@ -86,7 +89,7 @@ export function analyzePlan(plan: PlanNode, analyzed: boolean): PlanAnalysis {
       node: n,
       label,
       detail,
-      total,
+      total: 0,
       self: 0,
       share: 0,
       rows: analyzed ? actual : est,
@@ -102,7 +105,9 @@ export function analyzePlan(plan: PlanNode, analyzed: boolean): PlanAnalysis {
     };
     flat.push(me);
     me.children = n.children.map((c) => walk(c, depth + 1));
-    me.self = Math.max(0, total - me.children.reduce((s, c) => s + c.total, 0));
+    const childTotal = me.children.reduce((s, c) => s + c.total, 0);
+    me.total = inclusive(n, childTotal);
+    me.self = Math.max(0, me.total - childTotal);
     return me;
   };
 

@@ -198,7 +198,7 @@ function Diagram({ db, focus }: { db: string; focus: string | null }) {
   );
 
   // Cards the user dragged, remembered per database and view so a refresh keeps the arrangement.
-  const posKey = `pgdeck.diagram.${db}.${focus ? `focus:${focus}:${depth}` : `schema:${schema}`}.${columnMode}.${showHubs ? 'hubs' : 'nohubs'}`;
+  const posKey = `mysqldeck.diagram.${db}.${focus ? `focus:${focus}:${depth}` : `schema:${schema}`}.${columnMode}.${showHubs ? 'hubs' : 'nohubs'}`;
   const [moved, setMoved] = useState(() => storage.getJson<Record<string, XYPosition>>(posKey, {}));
   const [movedFor, setMovedFor] = useState(posKey);
   if (movedFor !== posKey) {
@@ -349,7 +349,7 @@ function Diagram({ db, focus }: { db: string; focus: string | null }) {
 
   const exportImage = useCallback(
     async (kind: 'png' | 'svg') => {
-      const el = document.querySelector<HTMLElement>('.pgdeck-flow .react-flow__viewport');
+      const el = document.querySelector<HTMLElement>('.mysqldeck-flow .react-flow__viewport');
       if (!el || !nodes.length) return;
       const bounds = getNodesBounds(nodes);
       const width = Math.min(8000, Math.ceil(bounds.width + 80));
@@ -389,12 +389,12 @@ function Diagram({ db, focus }: { db: string; focus: string | null }) {
 
   const tableOptions = g!.tables.map((t) => ({
     value: tableId(t.schema, t.name),
-    label: t.schema === 'public' ? t.name : `${t.schema}.${t.name}`,
-    hint: t.schema === 'public' ? undefined : t.schema,
+    label: t.schema === db ? t.name : `${t.schema}.${t.name}`,
+    hint: t.schema === db ? undefined : t.schema,
   }));
 
   return (
-    <div className="pgdeck-flow relative min-h-0 flex-1">
+    <div className="mysqldeck-flow relative min-h-0 flex-1">
       <ReactFlow
         nodes={nodes}
         edges={edges}
@@ -563,13 +563,13 @@ function Diagram({ db, focus }: { db: string; focus: string | null }) {
             <div className="rounded-lg border bg-background/95 px-3 py-2 text-xs text-muted-foreground backdrop-blur">
               {showHubs ? (
                 <>
-                  Showing every link, including to {[...hubs.keys()].map((h) => h.replace(/^public\./, '')).join(', ')}.
+                  Showing every link, including to {[...hubs.keys()].map((h) => h.slice(h.indexOf('.') + 1)).join(', ')}.
                 </>
               ) : (
                 <>
                   Hiding {laid!.hiddenLinks} links to{' '}
                   <span className="font-mono text-foreground">
-                    {[...hidden].map((h) => h.replace(/^public\./, '')).join(', ')}
+                    {[...hidden].map((h) => h.slice(h.indexOf('.') + 1)).join(', ')}
                   </span>
                   , which almost every table references. Click one to see its links.
                 </>

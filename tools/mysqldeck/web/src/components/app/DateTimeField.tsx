@@ -10,54 +10,50 @@ import { cn } from '@deck/ui/lib/utils';
 export type DateTimeMode = 'date' | 'datetime' | 'time';
 
 /**
- * A Postgres date/time literal split into wall-clock parts. We never convert
- * through a JS Date, so the value's own timezone offset and precision survive
- * untouched: picking a day only replaces the date part, and so on.
+ * A MySQL date/time literal split into wall-clock parts. We never convert
+ * through a JS Date, so the value's precision survives untouched: picking a
+ * day only replaces the date part, and so on. (MySQL values carry no zone:
+ * DATETIME is stored as given, TIMESTAMP in the session time zone.)
  */
 interface Parts {
   date: string | null; // YYYY-MM-DD
   time: string | null; // HH:MM:SS
   frac: string; // ".123" or ""
-  tz: string; // "+05:30", "Z" or ""
 }
 
-const LITERAL = /^(\d{4}-\d{2}-\d{2})?(?:[ T]?(\d{2}:\d{2}(?::\d{2})?)(\.\d+)?)?\s*([+-]\d{2}(?::?\d{2})?|Z)?$/;
+const LITERAL = /^(\d{4}-\d{2}-\d{2})?(?:[ T]?(-?\d{2,3}:\d{2}(?::\d{2})?)(\.\d+)?)?$/;
 
 const pad = (n: number, w = 2) => String(n).padStart(w, '0');
-
-function localOffset(): string {
-  const m = -new Date().getTimezoneOffset();
-  return `${m >= 0 ? '+' : '-'}${pad(Math.floor(Math.abs(m) / 60))}:${pad(Math.abs(m) % 60)}`;
-}
 
 function parse(value: string): Parts | null {
   const m = LITERAL.exec(value.trim());
   if (!m || (!m[1] && !m[2])) return null;
-  const time = m[2] ? (m[2].length === 5 ? `${m[2]}:00` : m[2]) : null;
-  return { date: m[1] ?? null, time, frac: m[3] ?? '', tz: m[4] ?? '' };
+  const time = m[2] ? (/^-?\d+:\d{2}$/.test(m[2]) ? `${m[2]}:00` : m[2]) : null;
+  return { date: m[1] ?? null, time, frac: m[3] ?? '' };
 }
 
-const hasTz = (col: Column) => col.typeName === 'timestamptz' || col.typeName === 'timetz';
+/** Fractional-second digits the column keeps: datetime(3) → 3, datetime → 0. */
+const fsp = (col: Column) => Number(/\((\d)\)/.exec(col.type)?.[1] ?? 0);
 
-function format(mode: DateTimeMode, col: Column, p: Parts): string {
-  const tz = hasTz(col) ? p.tz || localOffset() : '';
+function format(mode: DateTimeMode, p: Parts): string {
   const time = p.time ?? '00:00:00';
   if (mode === 'date') return p.date ?? '';
-  if (mode === 'time') return `${time}${p.frac}${tz}`;
-  return `${p.date ?? todayString()} ${time}${p.frac}${tz}`;
+  if (mode === 'time') return `${time}${p.frac}`;
+  return `${p.date ?? todayString()} ${time}${p.frac}`;
 }
 
 function todayString(d = new Date()): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-function nowParts(): Parts {
+function nowParts(col: Column): Parts {
   const d = new Date();
+  const digits = fsp(col);
   return {
     date: todayString(d),
     time: `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`,
-    frac: `.${pad(d.getMilliseconds(), 3)}`,
-    tz: localOffset(),
+    // Only as many digits as the column stores; MySQL would round the rest away (possibly up a second).
+    frac: digits ? `.${pad(d.getMilliseconds(), 3).padEnd(6, '0').slice(0, digits)}` : '',
   };
 }
 
@@ -93,11 +89,10 @@ export function DateTimeField({
   const [open, setOpen] = useState(false);
   const parts = parse(value);
   const invalid = value.trim() !== '' && !parts;
-  const base: Parts = parts ?? { date: null, time: null, frac: '', tz: '' };
+  const base: Parts = parts ?? { date: null, time: null, frac: '' };
   const selected = toCalendarDate(base.date);
-  const tzShown = hasTz(column) ? base.tz || localOffset() : null;
 
-  const set = (patch: Partial<Parts>) => onChange(format(mode, column, { ...base, ...patch }));
+  const set = (patch: Partial<Parts>) => onChange(format(mode, { ...base, ...patch }));
 
   const hint = mode === 'date' ? 'YYYY-MM-DD' : mode === 'time' ? 'HH:MM:SS' : 'YYYY-MM-DD HH:MM:SS';
 
@@ -158,18 +153,10 @@ export function DateTimeField({
                 }}
                 className="h-8 flex-1 font-mono text-[13px] [&::-webkit-calendar-picker-indicator]:hidden"
               />
-              {tzShown && (
-                <span
-                  className="rounded border px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
-                  title="Timezone offset kept from the value"
-                >
-                  UTC{tzShown === 'Z' ? '' : tzShown}
-                </span>
-              )}
             </div>
           )}
           <div className="flex items-center justify-between gap-2 border-t p-2">
-            <Button type="button" variant="ghost" size="sm" onClick={() => onChange(format(mode, column, nowParts()))}>
+            <Button type="button" variant="ghost" size="sm" onClick={() => onChange(format(mode, nowParts(column)))}>
               {mode === 'date' ? 'Today' : 'Now'}
             </Button>
             <div className="flex gap-1">

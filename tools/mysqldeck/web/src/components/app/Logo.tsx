@@ -1,9 +1,9 @@
 import { cn } from '@deck/ui/lib/utils';
 
-/** pgdeck mark: three stacked slabs, a "deck" of tables. */
+/** mysqldeck mark: three stacked slabs, a "deck" of tables. */
 export function Logo({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 32 32" className={cn('size-6', className)} aria-label="pgdeck" role="img">
+    <svg viewBox="0 0 32 32" className={cn('size-6', className)} aria-label="mysqldeck" role="img">
       <rect width="32" height="32" rx="8" className="fill-foreground" />
       <g className="fill-background">
         <rect x="8" y="8.5" width="16" height="3.5" rx="1.75" />

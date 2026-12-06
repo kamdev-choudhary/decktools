@@ -19,9 +19,9 @@ export function LoginView() {
           <div className="mb-8 flex flex-col items-center gap-4 text-center">
             <Logo className="size-11" />
             <div className="space-y-1.5">
-              <h1 className="text-2xl font-semibold tracking-tight">Log in to pgdeck</h1>
+              <h1 className="text-2xl font-semibold tracking-tight">Log in to mysqldeck</h1>
               <p className="text-sm text-muted-foreground">
-                Use the credentials printed in the terminal where pgdeck is running.
+                Use the credentials printed in the terminal where mysqldeck is running.
               </p>
             </div>
           </div>
@@ -69,7 +69,7 @@ export function LoginView() {
         </div>
       </main>
       <footer className="flex items-center justify-between border-t px-6 py-4 text-xs text-muted-foreground">
-        <span>pgdeck · PostgreSQL in your browser</span>
+        <span>mysqldeck · MySQL in your browser</span>
         <ThemeSwitcher />
       </footer>
     </div>

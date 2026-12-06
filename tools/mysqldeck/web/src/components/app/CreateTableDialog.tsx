@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import {
   createTableSql,
   emptyColumn,
+  ENGINES,
   FK_ACTIONS,
   isIntegerType,
   validateTable,
@@ -32,42 +33,44 @@ import { Combobox, type ComboOption } from '@deck/ui/components/combobox';
 import { errorMessage, Spinner } from './feedback';
 
 export const COMMON_TYPES: ComboOption[] = [
-  { value: 'text', hint: 'string' },
   { value: 'varchar(255)', hint: 'string, max length' },
-  { value: 'integer', hint: '4-byte int' },
+  { value: 'text', hint: 'long string (64 KB)' },
+  { value: 'int', hint: '4-byte int' },
+  { value: 'int unsigned', hint: '4-byte int, ≥ 0' },
   { value: 'bigint', hint: '8-byte int' },
+  { value: 'bigint unsigned', hint: '8-byte int, ≥ 0' },
   { value: 'smallint', hint: '2-byte int' },
-  { value: 'numeric(12,2)', hint: 'exact decimal' },
-  { value: 'double precision', hint: 'float' },
-  { value: 'real', hint: 'float4' },
-  { value: 'boolean', hint: 'true / false' },
-  { value: 'timestamptz', hint: 'date + time + zone' },
-  { value: 'timestamp', hint: 'date + time' },
+  { value: 'tinyint(1)', hint: 'boolean' },
+  { value: 'decimal(12,2)', hint: 'exact decimal' },
+  { value: 'double', hint: 'float' },
+  { value: 'datetime', hint: 'date + time' },
+  { value: 'timestamp', hint: 'date + time, UTC-stored' },
   { value: 'date', hint: 'calendar date' },
   { value: 'time', hint: 'time of day' },
-  { value: 'interval', hint: 'duration' },
-  { value: 'uuid', hint: 'unique id' },
-  { value: 'jsonb', hint: 'JSON (binary)' },
-  { value: 'json', hint: 'JSON (text)' },
-  { value: 'bytea', hint: 'binary' },
-  { value: 'text[]', hint: 'array of text' },
-  { value: 'integer[]', hint: 'array of int' },
-  { value: 'inet', hint: 'IP address' },
-  { value: 'citext', hint: 'case-insensitive (ext)' },
+  { value: 'json', hint: 'JSON document' },
+  { value: "enum('a','b')", hint: 'one of a list' },
+  { value: 'char(36)', hint: 'UUID as text' },
+  { value: 'binary(16)', hint: 'UUID as bytes' },
+  { value: 'varbinary(255)', hint: 'bytes, max length' },
+  { value: 'blob', hint: 'binary (64 KB)' },
+  { value: 'mediumtext', hint: 'long string (16 MB)' },
+  { value: 'longblob', hint: 'binary (4 GB)' },
 ];
 
 /** Default expressions worth suggesting for a type. */
 export function defaultSuggestions(type: string): string[] {
   const t = type.toLowerCase();
-  if (t.startsWith('timestamp')) return ['now()', 'CURRENT_TIMESTAMP'];
-  if (t === 'date') return ['CURRENT_DATE'];
-  if (t.startsWith('time')) return ['CURRENT_TIME'];
-  if (t === 'uuid') return ['gen_random_uuid()'];
-  if (t === 'boolean' || t === 'bool') return ['false', 'true'];
-  if (t.startsWith('json')) return [`'{}'`, `'[]'`];
-  if (t.endsWith('[]')) return [`'{}'`];
-  if (/int|numeric|decimal|double|real|serial/.test(t)) return ['0'];
-  if (/text|char/.test(t)) return [`''`];
+  if (t.startsWith('datetime') || t.startsWith('timestamp')) return ['CURRENT_TIMESTAMP', '(NOW())'];
+  if (t === 'date') return ['(CURDATE())'];
+  if (t.startsWith('time')) return ['(CURTIME())'];
+  if (t === 'char(36)') return ['(UUID())'];
+  if (t === 'binary(16)') return ['(UUID_TO_BIN(UUID()))'];
+  if (t === 'tinyint(1)' || t === 'boolean' || t === 'bool') return ['0', '1'];
+  if (t.startsWith('json')) return [`('{}')`, `('[]')`];
+  if (/int|decimal|numeric|double|float/.test(t)) return ['0'];
+  if (/^(var)?char/.test(t)) return [`''`];
+  // TEXT, BLOB and JSON columns only take an expression default, in parentheses.
+  if (/text|blob/.test(t)) return [`('')`];
   return [];
 }
 
@@ -76,9 +79,9 @@ let nextKey = 1;
 const col = (over: Partial<NewColumn> = {}): Col => ({ ...emptyColumn(over), key: nextKey++ });
 
 const starter = (): Col[] => [
-  col({ name: 'id', type: 'bigint', identity: true, primaryKey: true, nullable: false }),
-  col({ name: '', type: 'text' }),
-  col({ name: 'created_at', type: 'timestamptz', nullable: false, default: 'now()' }),
+  col({ name: 'id', type: 'bigint unsigned', identity: true, primaryKey: true, nullable: false }),
+  col({ name: '', type: 'varchar(255)' }),
+  col({ name: 'created_at', type: 'datetime', nullable: false, default: 'CURRENT_TIMESTAMP' }),
 ];
 
 export function Flag({
@@ -113,19 +116,14 @@ export function Flag({
   );
 }
 
-export function CreateTableDialog({
-  db,
-  defaultSchema = 'public',
-  onClose,
-}: {
-  db: string;
-  defaultSchema?: string;
-  onClose: () => void;
-}) {
+export function CreateTableDialog({ db, onClose }: { db: string; onClose: () => void }) {
   const qc = useQueryClient();
   const catalog = useQuery({ queryKey: [...keys.db(db), 'catalog'], queryFn: () => api.catalog(db) });
-  const [schema, setSchema] = useState(defaultSchema);
+  // MySQL has no schemas inside a database: tables go in the current one.
+  const schema = db;
   const [name, setName] = useState('');
+  const [engine, setEngine] = useState('InnoDB');
+  const [collation, setCollation] = useState('');
   const [comment, setComment] = useState('');
   const [columns, setColumns] = useState<Col[]>(starter);
   const [showSql, setShowSql] = useState(false);
@@ -135,15 +133,18 @@ export function CreateTableDialog({
     () => [...COMMON_TYPES, ...(catalog.data?.types ?? []).map((t) => ({ value: t.name, hint: t.kind }))],
     [catalog.data],
   );
-  const schemaOptions = useMemo<ComboOption[]>(() => {
-    const list = catalog.data?.schemas ?? [];
-    return (list.includes(schema) ? list : [schema, ...list]).map((s) => ({ value: s }));
-  }, [catalog.data, schema]);
+  const engineOptions = useMemo<ComboOption[]>(
+    () => (catalog.data?.engines.length ? catalog.data.engines : [...ENGINES]).map((e) => ({ value: e })),
+    [catalog.data],
+  );
+  const defaultCollation = catalog.data ? `Database default (${catalog.data.defaultCollation})` : 'Database default';
 
   const spec = {
     schema,
     name: name.trim(),
     comment,
+    engine,
+    collation,
     columns: columns.map(({ key: _k, ...c }) => ({ ...c, name: c.name.trim() })),
   };
   const errors = validateTable(spec);
@@ -205,19 +206,7 @@ export function CreateTableDialog({
           </DialogHeader>
 
           <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-5">
-            <div className="grid gap-3 sm:grid-cols-[12rem_1fr_1fr]">
-              <div className="space-y-1.5">
-                <Label className="text-xs">Schema</Label>
-                <Combobox
-                  value={schema}
-                  onChange={setSchema}
-                  options={schemaOptions}
-                  mono
-                  creatable
-                  className="h-9 w-full"
-                  aria-label="Schema"
-                />
-              </div>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_9rem_14rem]">
               <div className="space-y-1.5">
                 <Label htmlFor="new-table-name" className="text-xs">
                   Table name
@@ -242,6 +231,33 @@ export function CreateTableDialog({
                   value={comment}
                   onChange={(e) => setComment(e.target.value)}
                   placeholder="What's stored here"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">Engine</Label>
+                <Combobox
+                  value={engine}
+                  onChange={setEngine}
+                  options={engineOptions}
+                  mono
+                  className="h-9 w-full"
+                  aria-label="Engine"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs">Collation</Label>
+                <Combobox
+                  value={collation || undefined}
+                  onChange={setCollation}
+                  options={[
+                    { value: '', label: defaultCollation },
+                    ...(catalog.data?.collations ?? []).map((c) => ({ value: c })),
+                  ]}
+                  placeholder={defaultCollation}
+                  searchPlaceholder="Search collations…"
+                  mono
+                  className="h-9 w-full"
+                  aria-label="Collation"
                 />
               </div>
             </div>
@@ -337,11 +353,7 @@ export function CreateTableDialog({
                           <Flag
                             on={c.identity}
                             onToggle={() => update(c.key, { identity: !c.identity })}
-                            title={
-                              isIntegerType(c.type)
-                                ? 'Auto-increment (identity)'
-                                : 'Auto-increment needs an integer type'
-                            }
+                            title={isIntegerType(c.type) ? 'AUTO_INCREMENT' : 'Auto-increment needs an integer type'}
                             disabled={!isIntegerType(c.type)}
                           >
                             AI
@@ -478,7 +490,7 @@ export function ReferencePicker({
   });
   const tableOptions = (tables.data ?? [])
     .filter((t) => t.kind === 'r')
-    .map((t) => ({ value: `${t.schema}.${t.name}`, label: t.schema === 'public' ? t.name : undefined }));
+    .map((t) => ({ value: `${t.schema}.${t.name}`, label: t.name }));
   const columnOptions = picked && meta.data ? meta.data.columns.map((c) => ({ value: c.name, hint: c.type })) : [];
 
   const pickTable = (v: string) => {

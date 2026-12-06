@@ -137,11 +137,7 @@ export function SidebarNav({ db, route }: { db: string; route: Route }) {
         )}
       </div>
       {creating && (
-        <CreateTableDialog
-          db={db}
-          defaultSchema={route.view === 'table' ? route.schema : 'public'}
-          onClose={() => setCreating(false)}
-        />
+        <CreateTableDialog db={db} onClose={() => setCreating(false)} />
       )}
 
       <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">

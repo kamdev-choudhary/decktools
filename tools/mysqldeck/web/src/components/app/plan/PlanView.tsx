@@ -183,8 +183,8 @@ function PlanRow({
           </div>
         </td>
         <td className="px-3 py-1.5 text-right text-xs tabular-nums">
-          {int(n.rows)}
-          {analyzed && <span className="text-muted-foreground"> ({int(n.estRows)})</span>}
+          {(analyzed ? n.node.actualRows : n.node.rows) === undefined ? '—' : int(n.rows)}
+          {analyzed && n.node.rows !== undefined && <span className="text-muted-foreground"> ({int(n.estRows)})</span>}
           {n.misestimate !== null && n.misestimate >= 10 && (
             <span
               className="ml-1 rounded bg-warning/15 px-1 text-[10px] font-medium text-warning"
