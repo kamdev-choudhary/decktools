@@ -11,7 +11,7 @@ export type ExportFormat = (typeof EXPORT_FORMATS)[number];
 export const EXPORT_META: Record<ExportFormat, { label: string; ext: string; mime: string; hint: string }> = {
   csv: { label: 'CSV', ext: 'csv', mime: 'text/csv', hint: 'Comma-separated, RFC 4180' },
   'csv-excel': { label: 'CSV for Excel', ext: 'csv', mime: 'text/csv', hint: 'UTF-8 with BOM, CRLF line endings' },
-  tsv: { label: 'TSV', ext: 'tsv', mime: 'text/tab-separated-values', hint: 'Postgres text format, NULL as \\N' },
+  tsv: { label: 'TSV', ext: 'tsv', mime: 'text/tab-separated-values', hint: 'LOAD DATA format, NULL as \\N' },
   json: { label: 'JSON', ext: 'json', mime: 'application/json', hint: 'Array of objects, typed values' },
   ndjson: { label: 'JSON Lines', ext: 'ndjson', mime: 'application/x-ndjson', hint: 'One object per line' },
   sql: { label: 'SQL INSERT', ext: 'sql', mime: 'application/sql', hint: 'INSERT statements for this table' },
@@ -20,7 +20,7 @@ export const EXPORT_META: Record<ExportFormat, { label: string; ext: string; mim
 
 export interface ExportColumn {
   name: string;
-  /** pg type name (int4, bool, jsonb, …) when known; enables typed JSON / SQL output. */
+  /** MySQL type name (int, decimal, json, blob, …) when known; enables typed JSON / SQL output. */
   typeName?: string;
 }
 
@@ -30,15 +30,47 @@ export interface Serializer {
   footer(): string;
 }
 
-const quoteIdent = (s: string) => `"${s.replace(/"/g, '""')}"`;
+const quoteIdent = (s: string) => `\`${s.replace(/`/g, '``')}\``;
 
-const NUMERIC = new Set(['int2', 'int4', 'int8', 'float4', 'float8', 'numeric', 'oid']);
+const NUMERIC = new Set([
+  'tinyint',
+  'smallint',
+  'mediumint',
+  'int',
+  'integer',
+  'bigint',
+  'decimal',
+  'numeric',
+  'float',
+  'double',
+  'real',
+  'bit',
+  'year',
+]);
 
-/** Raw Postgres text → a JSON value, without losing precision. */
+/** Shown as 0x… hex by mysqldeck; written back as a hex literal. */
+const BINARY = new Set([
+  'binary',
+  'varbinary',
+  'tinyblob',
+  'blob',
+  'mediumblob',
+  'longblob',
+  'geometry',
+  'point',
+  'linestring',
+  'polygon',
+  'multipoint',
+  'multilinestring',
+  'multipolygon',
+  'geometrycollection',
+  'geomcollection',
+]);
+
+/** Raw MySQL text → a JSON value, without losing precision. */
 function typed(v: Cell, typeName?: string): unknown {
   if (v === null) return null;
-  if (typeName === 'bool') return v === 't' || v === 'true';
-  if (typeName === 'json' || typeName === 'jsonb') {
+  if (typeName === 'json') {
     try {
       return JSON.parse(v);
     } catch {
@@ -53,11 +85,12 @@ function typed(v: Cell, typeName?: string): unknown {
   return v;
 }
 
-function sqlLiteral(v: Cell, typeName?: string): string {
+/** A MySQL literal for a value (default sql_mode: backslashes escape). */
+export function sqlLiteral(v: Cell, typeName?: string): string {
   if (v === null) return 'NULL';
-  if (typeName === 'bool') return v === 't' || v === 'true' ? 'true' : 'false';
   if (typeName && NUMERIC.has(typeName) && /^-?\d+(\.\d+)?([eE][-+]?\d+)?$/.test(v)) return v;
-  return `'${v.replace(/'/g, "''")}'`;
+  if (typeName && BINARY.has(typeName) && /^0x[0-9a-f]*$/i.test(v)) return v === '0x' ? "''" : v;
+  return `'${v.replace(/\\/g, '\\\\').replace(/'/g, "''").replace(/\0/g, '\\0')}'`;
 }
 
 const csvCell = (v: Cell, sep: string) => {
@@ -65,14 +98,14 @@ const csvCell = (v: Cell, sep: string) => {
   return v === '' || v.includes(sep) || /["\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
 };
 
-/** Postgres COPY text format escaping. */
+/** LOAD DATA / SELECT … INTO OUTFILE text format escaping. */
 const tsvCell = (v: Cell) =>
   v === null ? '\\N' : v.replace(/\\/g, '\\\\').replace(/\t/g, '\\t').replace(/\n/g, '\\n').replace(/\r/g, '\\r');
 
 const mdCell = (v: Cell) => (v === null ? '_NULL_' : v.replace(/\|/g, '\\|').replace(/\r?\n/g, '<br>'));
 
 /**
- * @param target Qualified table for SQL INSERT output, e.g. { schema: 'public', table: 'users' }.
+ * @param target Qualified table for SQL INSERT output, e.g. { schema: 'shop', table: 'users' }.
  */
 export function createSerializer(
   format: ExportFormat,
@@ -155,10 +188,9 @@ export interface ImportResponse {
 export interface RestoreResponse {
   /** SQL statements executed. */
   statements: number;
-  /** Statements skipped (ownership/privileges, unknown settings). */
+  /** Statements skipped (account and privilege statements). */
   skipped: number;
-  /** COPY blocks loaded, and rows they contained. */
-  copies: number;
+  /** Rows inserted by INSERT statements in the script. */
   rows: number;
   ms: number;
   bytes: number;
