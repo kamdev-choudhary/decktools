@@ -348,7 +348,7 @@ export function parseGrants(lines: string[]): { privileges: PrivilegeGrant[]; ro
   for (const raw of lines) {
     const line = raw.trim().replace(/;$/, '');
     if (roleLine.test(line)) {
-      const admin = / WITH ADMIN OPTION$/.test(line);
+      const admin = line.endsWith(' WITH ADMIN OPTION');
       const list = line.slice(6, line.lastIndexOf(' TO '));
       for (const m of list.matchAll(new RegExp(ACCT, 'g'))) roles.push({ user: unq(m[1]!), host: unq(m[2]!), admin });
       continue;

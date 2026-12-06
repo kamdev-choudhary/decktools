@@ -76,6 +76,9 @@ export function validateAlter(a: AlterAction): string[] {
  * current column (charset, collation, default, ON UPDATE, AUTO_INCREMENT,
  * generated expression, visibility and comment).
  */
+/** Types that carry a character set: char, varchar, the text types, enum and set. */
+const TEXT_TYPE = /^\s*((var)?char|(tiny|medium|long)?text|enum|set)\b/i;
+
 export function changedColumnDefinition(
   current: Column,
   change: Extract<AlterAction, { action: 'alterColumn' }>,
@@ -83,7 +86,9 @@ export function changedColumnDefinition(
   const type = change.type?.trim() || current.type;
   const typeChanged = change.type !== undefined && change.type.trim().toLowerCase() !== current.type.toLowerCase();
   let def = type;
-  if (!typeChanged && current.collation && /char|text|enum|set/i.test(current.typeName))
+  // Keep the column's charset while it stays a text type, unless the new type names its own.
+  const keepsCharset = typeChanged ? TEXT_TYPE.test(type) && !/\b(character\s+set|charset|collate)\b/i.test(type) : true;
+  if (keepsCharset && current.collation && TEXT_TYPE.test(current.type))
     def += ` CHARACTER SET ${current.charset} COLLATE ${current.collation}`;
   if (current.generated && current.generation)
     def += ` GENERATED ALWAYS AS (${current.generation}) ${/STORED/i.test(current.extra) ? 'STORED' : 'VIRTUAL'}`;

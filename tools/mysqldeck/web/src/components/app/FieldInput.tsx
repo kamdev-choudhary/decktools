@@ -18,14 +18,14 @@ export function fieldKind(col: Column): FieldKind {
   const t = col.typeName;
   if (col.category === 'E' && col.enumValues?.length) return 'enum';
   // MySQL's BOOLEAN is tinyint(1).
-  if (/^tinyint\(1\)/.test(col.type)) return 'boolean';
+  if (col.type.startsWith('tinyint(1)')) return 'boolean';
   if (t === 'date') return 'date';
   if (t === 'datetime' || t === 'timestamp') return 'datetime';
   if (t === 'time') return 'time';
   if (t === 'json') return 'json';
   if (col.category === 'N' || t === 'year') return 'number';
   // A UUID stored as text: char(36) named or defaulted like one.
-  if (/^char\(36\)/.test(col.type) && (/uuid/i.test(col.name) || /uuid\(\)/i.test(col.default ?? ''))) return 'uuid';
+  if (col.type.startsWith('char(36)') && (/uuid/i.test(col.name) || /uuid\(\)/i.test(col.default ?? ''))) return 'uuid';
   if (t === 'varchar' || t === 'char' || col.category === 'T' || col.category === 'B') return 'line';
   return 'text';
 }

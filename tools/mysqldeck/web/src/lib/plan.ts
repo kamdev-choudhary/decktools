@@ -120,14 +120,14 @@ export function analyzePlan(plan: PlanNode, analyzed: boolean): PlanAnalysis {
     const read = (analyzed ? a.rows : a.estRows) * a.loops;
 
     const table = scannedTable(op);
-    if (/^Table scan on /.test(op) && read > 1000) {
+    if (op.startsWith('Table scan on ') && read > 1000) {
       a.warnings.push(
         `Reads every row of ${table ?? 'the table'} (${fmtInt(read)}${analyzed ? '' : ' estimated'}). An index on the columns in WHERE or the join condition could avoid the full scan.`,
       );
     }
 
     // A filter that throws most of its input away is often a missing index.
-    if (analyzed && /^Filter: /.test(op) && a.children.length === 1) {
+    if (analyzed && op.startsWith('Filter: ') && a.children.length === 1) {
       const input = a.children[0]!.rows * a.children[0]!.loops;
       const kept = a.rows * a.loops;
       const removed = input - kept;

@@ -6,6 +6,8 @@ export const qualified = (schema: string, table: string): string => `${quoteIden
 
 /** A string literal safe in any sql_mode (with or without NO_BACKSLASH_ESCAPES). */
 export function quoteLiteral(s: string): string {
+  // NUL, newlines and Ctrl-Z can't survive every client and log intact: send those as hex.
+  // oxlint-disable-next-line no-control-regex
   if (s.includes('\\') || /[\0\n\r\x1a]/.test(s)) return `0x${Buffer.from(s, 'utf8').toString('hex')}`;
   return `'${s.replace(/'/g, "''")}'`;
 }
@@ -91,6 +93,8 @@ export class ScriptScanner {
           this.pos++;
           continue;
         case 'block-comment':
+          // A '*' at the end of the chunk may be the start of the closing '*/'.
+          if (ch === '*' && this.pos + 1 >= s.length && !final) return this.compact(out);
           if (ch === '\n') this.line++;
           if (ch === '*' && s[this.pos + 1] === '/') {
             this.mode = 'normal';
@@ -145,7 +149,7 @@ export class ScriptScanner {
       }
 
       if ((ch === '-' || ch === '/') && this.pos + 1 >= s.length && !final) return this.compact(out);
-      if (ch === '#' || (ch === '-'&& s[this.pos + 1] === '-' && /[\s]/.test(s[this.pos + 2] ?? (final ? ' ' : '')))) {
+      if (ch === '#' || (ch === '-' && s[this.pos + 1] === '-' && /[\s]/.test(s[this.pos + 2] ?? (final ? ' ' : '')))) {
         if (ch === '-' && this.pos + 2 >= s.length && !final) return this.compact(out);
         this.mode = 'line-comment';
         this.pos += ch === '#' ? 1 : 2;
